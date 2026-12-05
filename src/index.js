@@ -7,7 +7,7 @@ const app = express();
 app.set('trust proxy', 1);   // Render proxy ke peeche asli client IP (OTP/rate-limit ke liye)
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '200kb' }));   // was unlimited (default 100kb); keep it small and explicit
 
 // API responses kabhi cache na ho (admin/DB me badlav turant frontend ko dikhe)
 app.use((req, res, next) => {
@@ -20,6 +20,7 @@ app.use('/auth', require('./routes/auth'));
 app.use('/order', require('./routes/order'));
 app.use('/wallet', require('./routes/wallet'));
 app.use('/admin', require('./routes/adminPanel'));   // DB admin login + full-data admin API
+app.use('/admin', require('./routes/planAdmin'));    // edit plan price/limits (needs migrations/001)
 app.use('/admin', require('./routes/admin'));
 app.use('/api/payment-link', require('./routes/links'));
 app.use('/api/developer', require('./routes/developer'));
@@ -49,6 +50,9 @@ app.get('/hamropay-pay.js', sendStatic('hamropay-pay.js', 'application/javascrip
 app.get('/', (req, res) => {
   res.json({ name: 'HamroPay API', version: '2.0.0', status: 'running' });
 });
+
+// Load admin-edited plans (falls back to built-in plans if the table is not created yet)
+require('./services/plans.service').startPlanRefresh();
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {

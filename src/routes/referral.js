@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
+const { round2, changeBalance } = require('../services/balance.service');
 
 // Get referral info
 router.get('/info', authMiddleware, async (req, res) => {
@@ -37,68 +38,72 @@ router.get('/info', authMiddleware, async (req, res) => {
   }
 });
 
-// Process referral cashback (called after first credit purchase)
+// Process referral cashback (called after the referred merchant's first credit purchase).
+// The referral row is claimed first (pending -> completed), so the cashback can only ever be paid once.
 const processReferralCashback = async (merchant_id, purchase_amount) => {
   try {
-    // Check if this merchant was referred
     const { data: merchant } = await supabase
       .from('merchants')
       .select('referred_by')
       .eq('id', merchant_id)
-      .single();
+      .maybeSingle();
 
-    if (!merchant?.referred_by) return;
+    if (!merchant || !merchant.referred_by) return;
 
-    // Check if referral already processed
-    const { data: referral } = await supabase
+    const base = Number(purchase_amount);
+    if (!Number.isFinite(base) || base <= 0) return;
+
+    // 25% cashback
+    const cashback = round2(base * 0.25);
+    if (cashback <= 0) return;
+
+    // Claim the pending referral (atomic: only one request can flip it)
+    const { data: claimed } = await supabase
       .from('referrals')
-      .select('*')
+      .update({ status: 'completed', cashback_amount: cashback })
       .eq('referrer_id', merchant.referred_by)
       .eq('referred_id', merchant_id)
       .eq('status', 'pending')
-      .single();
+      .select();
 
-    if (!referral) return;
+    if (!claimed || !claimed.length) return;
 
-    // Calculate 25% cashback
-    const cashback = purchase_amount * 0.25;
+    const added = await changeBalance('hamro_credits', merchant.referred_by, cashback, { create: true });
+    if (!added.ok) {
+      // could not pay -> put the referral back so it can be retried
+      await supabase.from('referrals').update({ status: 'pending', cashback_amount: 0 }).eq('id', claimed[0].id);
+      return;
+    }
 
-    // Add cashback credits to referrer
-    const { data: referrerCredit } = await supabase
-      .from('hamro_credits')
-      .select('balance')
-      .eq('merchant_id', merchant.referred_by)
-      .single();
-
-    await supabase
-      .from('hamro_credits')
-      .update({
-        balance: (referrerCredit?.balance || 0) + cashback,
-        updated_at: new Date().toISOString()
-      })
-      .eq('merchant_id', merchant.referred_by);
-
-    // Save credit transaction
     await supabase.from('credit_transactions').insert([{
       merchant_id: merchant.referred_by,
       type: 'purchase',
       amount: cashback,
       note: `25% referral cashback from referred merchant's first deposit`
     }]);
-
-    // Update referral status
-    await supabase
-      .from('referrals')
-      .update({
-        status: 'completed',
-        cashback_amount: cashback
-      })
-      .eq('id', referral.id);
-
   } catch (err) {
     console.error('Referral cashback error:', err.message);
   }
 };
 
+// Called right after a NEW merchant is created: links them to the referrer (by referral code) and creates the
+// pending referral row. Never throws - a bad/unknown code simply means "no referral".
+const registerReferral = async (newMerchantId, referralCode) => {
+  try {
+    const code = String(referralCode || '').trim().toUpperCase();
+    if (!code || code.length > 30) return false;
+    const { data: referrer } = await supabase
+      .from('merchants').select('id, is_active').eq('referral_code', code).maybeSingle();
+    if (!referrer || referrer.is_active === false || referrer.id === newMerchantId) return false;
+    await supabase.from('merchants').update({ referred_by: referrer.id }).eq('id', newMerchantId);
+    await supabase.from('referrals').insert([{ referrer_id: referrer.id, referred_id: newMerchantId, status: 'pending', cashback_amount: 0 }]);
+    return true;
+  } catch (err) {
+    console.error('Register referral error:', err.message);
+    return false;
+  }
+};
+
 module.exports = router;
 module.exports.processReferralCashback = processReferralCashback;
+module.exports.registerReferral = registerReferral;

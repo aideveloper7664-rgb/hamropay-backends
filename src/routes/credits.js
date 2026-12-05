@@ -3,7 +3,7 @@ const router = express.Router();
 const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const { adminMiddleware } = require('../middleware/auth');
-const gmailService = require('../services/gmail.service');
+const { parseAmount, changeBalance, round2 } = require('../services/balance.service');
 
 // Get credit balance
 router.get('/balance', authMiddleware, async (req, res) => {
@@ -30,89 +30,14 @@ router.get('/balance', authMiddleware, async (req, res) => {
   }
 });
 
-// Purchase credits
-router.post('/purchase', authMiddleware, async (req, res) => {
-  try {
-    const { amount, utr } = req.body;
-
-    if (!amount || !utr) {
-      return res.status(400).json({ success: false, message: 'Amount and UTR required' });
-    }
-
-    // Check UTR already used
-    const { data: existingUtr } = await supabase
-      .from('credit_transactions')
-      .select('id')
-      .eq('utr', utr)
-      .single();
-
-    if (existingUtr) {
-      return res.status(400).json({ success: false, message: 'UTR already used' });
-    }
-
-    // Verify UTR via admin Gmail
-    const verified = await gmailService.verifyUTR(utr, amount);
-    if (!verified) {
-      return res.status(400).json({ success: false, message: 'Payment not found. Check UTR and try again.' });
-    }
-
-    // Get current credit balance
-    const { data: credit } = await supabase
-      .from('hamro_credits')
-      .select('balance, total_purchased')
-      .eq('merchant_id', req.merchant.id)
-      .single();
-
-    const currentBalance = credit?.balance || 0;
-    const currentPurchased = credit?.total_purchased || 0;
-
-    // Check if first purchase (for referral cashback)
-    const isFirstPurchase = currentPurchased === 0;
-
-    if (credit) {
-      await supabase
-        .from('hamro_credits')
-        .update({
-          balance: currentBalance + amount,
-          total_purchased: currentPurchased + amount,
-          updated_at: new Date().toISOString()
-        })
-        .eq('merchant_id', req.merchant.id);
-    } else {
-      await supabase
-        .from('hamro_credits')
-        .insert([{
-          merchant_id: req.merchant.id,
-          balance: 20 + amount,
-          total_purchased: amount
-        }]);
-    }
-
-    // Save credit transaction
-    await supabase
-      .from('credit_transactions')
-      .insert([{
-        merchant_id: req.merchant.id,
-        type: 'purchase',
-        amount,
-        utr,
-        note: `Purchased ${amount} Hamro Credits`
-      }]);
-
-    // Process referral cashback on first purchase
-    if (isFirstPurchase) {
-      const { processReferralCashback } = require('./referral');
-      await processReferralCashback(req.merchant.id, amount);
-    }
-
-    return res.json({
-      success: true,
-      message: `${amount} Hamro Credits added successfully!`,
-      data: { credits_added: amount, new_balance: currentBalance + amount }
-    });
-  } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
-  }
+// Old UTR-based purchase endpoint is retired. It trusted a client-sent amount and was not tied to an order,
+// so it could be abused. Credits are now bought only through POST /api/billing/checkout {kind:'credits'}.
+router.post('/purchase', authMiddleware, (req, res) => {
+  return res.status(410).json({
+    success: false,
+    code: 'ENDPOINT_RETIRED',
+    message: "This endpoint is no longer available. Use POST /api/billing/checkout with { kind: 'credits', amount } instead."
+  });
 });
 
 // Get credit history
@@ -135,31 +60,15 @@ router.get('/history', authMiddleware, async (req, res) => {
 // Admin — manually add credits
 router.post('/admin/add', adminMiddleware, async (req, res) => {
   try {
-    const { merchant_id, amount, note } = req.body;
+    const { merchant_id, note } = req.body || {};
+    const amount = parseAmount(req.body && req.body.amount, { min: 0.01, max: 1000000 });
 
-    if (!merchant_id || !amount) {
-      return res.status(400).json({ success: false, message: 'merchant_id and amount required' });
+    if (!merchant_id || amount === null) {
+      return res.status(400).json({ success: false, message: 'merchant_id and a valid positive amount required' });
     }
 
-    const { data: credit } = await supabase
-      .from('hamro_credits')
-      .select('balance')
-      .eq('merchant_id', merchant_id)
-      .single();
-
-    if (credit) {
-      await supabase
-        .from('hamro_credits')
-        .update({
-          balance: credit.balance + amount,
-          updated_at: new Date().toISOString()
-        })
-        .eq('merchant_id', merchant_id);
-    } else {
-      await supabase
-        .from('hamro_credits')
-        .insert([{ merchant_id, balance: amount }]);
-    }
+    const r = await changeBalance('hamro_credits', merchant_id, amount, { create: true });
+    if (!r.ok) return res.status(500).json({ success: false, message: 'Could not add credits. Try again.' });
 
     await supabase
       .from('credit_transactions')
@@ -167,42 +76,31 @@ router.post('/admin/add', adminMiddleware, async (req, res) => {
         merchant_id,
         type: 'purchase',
         amount,
-        note: note || `Admin added ${amount} credits`
+        note: note ? String(note).slice(0, 200) : `Admin added ${amount} credits`
       }]);
 
-    return res.json({ success: true, message: `${amount} credits added` });
+    return res.json({ success: true, message: `${amount} credits added`, data: { new_balance: r.balance } });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
 });
 
-// Deduct credits (internal use)
+// Deduct credits (internal use). Safe against two requests spending the same balance.
 const deductCredits = async (merchant_id, amount, order_id, note) => {
-  const { data: credit } = await supabase
-    .from('hamro_credits')
-    .select('balance, total_spent')
-    .eq('merchant_id', merchant_id)
-    .single();
+  const amt = parseAmount(amount, { min: 0.01, max: 10000000 });
+  if (amt === null) throw new Error('Invalid amount');
 
-  if (!credit || credit.balance < amount) {
-    throw new Error('Insufficient Hamro Credits');
-  }
-
-  await supabase
-    .from('hamro_credits')
-    .update({
-      balance: credit.balance - amount,
-      total_spent: (credit.total_spent || 0) + amount,
-      updated_at: new Date().toISOString()
-    })
-    .eq('merchant_id', merchant_id);
+  const r = await changeBalance('hamro_credits', merchant_id, -amt, {
+    extra: (row) => ({ total_spent: round2((Number(row.total_spent) || 0) + amt) })
+  });
+  if (!r.ok) throw new Error('Insufficient Hamro Credits');
 
   await supabase
     .from('credit_transactions')
     .insert([{
       merchant_id,
       type: 'deduct',
-      amount,
+      amount: amt,
       order_id,
       note: note || `Commission deducted`
     }]);

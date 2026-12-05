@@ -8,6 +8,7 @@ const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const history = require('../services/history.service');
 const { decryptAppPassword, round2, MAX_PAISE_SLOTS } = require('../services/checkout.service');
+const { changeBalance, rateLimit } = require('../services/balance.service');
 const P = require('../services/plans.service');
 
 const ORDER_MINUTES = 15;
@@ -25,7 +26,7 @@ const upiUri = (acct, amount, orderId) =>
 
 function view(o, acct) {
   const d = {
-    order_id: o.order_id, kind: o.kind, plan_name: o.plan_name || null, credits: o.credits || null,
+    order_id: o.order_id, kind: o.kind, plan_name: o.plan_name || null, credits: o.credits || null, months: Number(o.months) || 1,
     base_amount: Number(o.base_amount), pay_amount: Number(o.pay_amount), status: o.status,
     expires_at: o.expires_at, server_time: new Date().toISOString(), fulfilled: !!o.fulfilled
   };
@@ -44,18 +45,17 @@ async function fulfil(o) {
   if (!claimed || !claimed.length) return;           // koi aur request fulfil kar chuki
   try {
     if (o.kind === 'plan') {
-      await P.activatePlan(o.merchant_id, P.lookup(o.plan_name));
+      await P.activatePlan(o.merchant_id, P.lookup(o.plan_name), Number(o.months) || 1);
     } else {
       const credits = Number(o.credits);
       const { data: credit } = await supabase.from('hamro_credits').select('balance, total_purchased').eq('merchant_id', o.merchant_id).maybeSingle();
       const first = !credit || (Number(credit.total_purchased) || 0) === 0;
-      if (credit) {
-        await supabase.from('hamro_credits').update({
-          balance: round2(Number(credit.balance) + credits), total_purchased: round2((Number(credit.total_purchased) || 0) + credits), updated_at: new Date().toISOString()
-        }).eq('merchant_id', o.merchant_id);
-      } else {
-        await supabase.from('hamro_credits').insert([{ merchant_id: o.merchant_id, balance: 20 + credits, total_purchased: credits, total_spent: 0 }]);
-      }
+      // atomic add (also creates the row with the 20 welcome credits if the merchant has none yet)
+      const added = await changeBalance('hamro_credits', o.merchant_id, credits, {
+        create: true, startBalance: 20,
+        extra: (row) => ({ total_purchased: round2((Number(row.total_purchased) || 0) + credits), ...(row.total_spent === undefined ? { total_spent: 0 } : {}) })
+      });
+      if (!added.ok) throw new Error('could not add credits: ' + added.reason);
       await supabase.from('credit_transactions').insert([{ merchant_id: o.merchant_id, type: 'purchase', amount: credits, utr: o.utr, order_id: o.order_id, note: `Purchased ${credits} Hamro Credits` }]);
       if (first) { try { await require('./referral').processReferralCashback(o.merchant_id, credits); } catch (e) { console.error('[billing] referral:', e.message); } }
     }
@@ -114,18 +114,22 @@ async function mine(req) {
 }
 
 // Naya payment order banao: { kind: 'plan', plan: 'BASIC' }  ya  { kind: 'credits', amount: 100 }
-router.post('/checkout', authMiddleware, async (req, res) => {
+router.post('/checkout', authMiddleware, rateLimit({ windowMs: 60000, max: 15 }), async (req, res) => {
   try {
     const b = req.body || {};
-    let kind = b.kind, plan = null, credits = null, base;
+    let kind = b.kind, plan = null, credits = null, base, months = 1, pricing = null;
     if (kind === 'plan') {
       plan = P.lookup(b.plan);
       if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' });
       const can = await P.checkCanBuy(req.merchant.id, plan);
       if (!can.ok) return res.status(400).json({ success: false, message: can.message });
-      base = plan.price;
+      // price is always computed here from plan + months (never from a client-sent amount)
+      months = b.months === undefined || b.months === null || b.months === '' ? 1 : Number(b.months);
+      pricing = P.priceFor(plan, months);
+      if (!pricing) return res.status(400).json({ success: false, message: 'Invalid duration. Choose 1, 3, 6, 12 or 24 months.' });
+      base = pricing.final_price;
     } else if (kind === 'credits') {
-      credits = Number(b.amount);
+      credits = typeof b.amount === 'string' && /^\d{1,6}$/.test(b.amount.trim()) ? Number(b.amount.trim()) : b.amount;
       if (!Number.isInteger(credits) || credits < MIN_CREDITS || credits > MAX_CREDITS) {
         return res.status(400).json({ success: false, message: `Credits must be a whole number between ${MIN_CREDITS} and ${MAX_CREDITS}` });
       }
@@ -142,20 +146,29 @@ router.post('/checkout', authMiddleware, async (req, res) => {
 
     // Isi merchant ka wahi pending order ho to wahi wapas (refresh par naya amount nahi)
     const { data: open } = await supabase.from('billing_orders').select('*').eq('merchant_id', req.merchant.id).eq('status', 'pending').eq('kind', kind);
-    const same = (open || []).find((o) => new Date(o.expires_at) > new Date() && (kind === 'plan' ? o.plan_name === plan.name : Number(o.credits) === credits));
+    const same = (open || []).find((o) => new Date(o.expires_at) > new Date() && (kind === 'plan' ? (o.plan_name === plan.name && (Number(o.months) || 1) === months) : Number(o.credits) === credits));
     if (same) return res.json({ success: true, data: view(same, acct) });
 
     const orderId = 'BO' + Date.now() + uuidv4().replace(/-/g, '').slice(0, 4).toUpperCase();
     const expiresAt = new Date(Date.now() + ORDER_MINUTES * 60 * 1000).toISOString();
     let created = null;
+    let withMonths = kind === 'plan';        // `months` column comes from migrations/001_plans_and_billing.sql
     for (let i = 0; i < MAX_PAISE_SLOTS; i++) {
-      const { data, error } = await supabase.from('billing_orders').insert([{
+      const row = {
         order_id: orderId, merchant_id: req.merchant.id, kind,
         plan_name: plan ? plan.name : null, credits, base_amount: base, pay_amount: round2(base + i * 0.01),
         status: 'pending', fulfilled: false, expires_at: expiresAt
-      }]).select().single();
+      };
+      if (withMonths) row.months = months;
+      const { data, error } = await supabase.from('billing_orders').insert([row]).select().single();
       if (!error) { created = data; break; }
-      if (error.code !== '23505') throw error;               // 23505 = ye amount abhi kisi aur ke pending order me
+      if (error.code === '23505') continue;                    // this amount is in another pending order -> try next paise
+      const missingCol = error.code === '42703' || error.code === 'PGRST204' || /months/i.test(error.message || '');
+      if (withMonths && missingCol) {
+        if (months > 1) return res.status(503).json({ success: false, code: 'MIGRATION_NEEDED', message: 'Multi-month plans are not enabled yet. Please choose 1 month for now.' });
+        withMonths = false; i--; continue;                      // old database: 1-month order without the column
+      }
+      throw error;
     }
     if (!created) return res.status(429).json({ success: false, message: 'Too many payments in progress. Please try again in a few minutes.' });
     return res.status(201).json({ success: true, data: view(created, acct) });
@@ -179,7 +192,7 @@ router.get('/status/:orderId', authMiddleware, async (req, res) => {
 });
 
 // Manual UTR verify (auto-detect me der ho to)
-router.post('/verify', authMiddleware, async (req, res) => {
+router.post('/verify', authMiddleware, rateLimit({ windowMs: 60000, max: 20 }), async (req, res) => {
   try {
     const utr = String((req.body && req.body.utr) || '').trim();
     if (!/^[A-Za-z0-9]{6,30}$/.test(utr)) return res.status(400).json({ success: false, message: 'Invalid UTR format' });

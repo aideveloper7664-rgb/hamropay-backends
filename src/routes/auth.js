@@ -12,7 +12,7 @@ const generateReferralCode = () => {
 };
 
 // Email se merchant dhundo, na ho to naya account (wallet + 20 free credits + FREE plan) banao
-async function findOrCreateMerchant(email, name, passwordHash) {
+async function findOrCreateMerchant(email, name, passwordHash, referralCode) {
   let isNew = false;
   let { data: merchant } = await supabase
     .from('merchants')
@@ -71,6 +71,8 @@ async function findOrCreateMerchant(email, name, passwordHash) {
       cycle_started_at: new Date().toISOString()
     }]);
 
+    if (referralCode) { try { await require('./referral').registerReferral(newMerchant.id, referralCode); } catch (e) { /* referral is optional */ } }
+
     merchant = newMerchant;
     isNew = true;
   }
@@ -117,7 +119,7 @@ router.post('/google', async (req, res) => {
     const { email, user_metadata } = userData.user;
     const name = user_metadata?.full_name || user_metadata?.name || email.split('@')[0];
 
-    const { merchant, isNew } = await findOrCreateMerchant(email, name);
+    const { merchant, isNew } = await findOrCreateMerchant(email, name, undefined, (req.body && (req.body.referral_code || req.body.ref)) || null);
     if (merchant.is_active === false) return res.status(403).json({ success: false, message: 'This account is disabled. Contact support.' });
 
     const { plan: effPlan } = await P.getMerchantPlan(merchant.id);
@@ -247,7 +249,8 @@ router.post('/register/start', async (req, res) => {
     if (existing) return bad(res, 'An account with this email already exists. Please log in.', 409, { code: 'EMAIL_EXISTS' });
 
     const password_hash = await bcrypt.hash(b.password, 10);
-    if (!(await issueOtp(req, res, email, 'signup', { name, password_hash }))) return;
+    const referral_code = String(b.referral_code || b.ref || '').trim().toUpperCase().slice(0, 30) || null;
+    if (!(await issueOtp(req, res, email, 'signup', { name, password_hash, referral_code }))) return;
     return sentOk(res);
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -267,7 +270,7 @@ router.post('/register/verify', async (req, res) => {
     const { data: existing } = await supabase.from('merchants').select('id').eq('email', email).maybeSingle();
     if (existing) return bad(res, 'An account with this email already exists. Please log in.', 409, { code: 'EMAIL_EXISTS' });
 
-    const { merchant } = await findOrCreateMerchant(email, pl.name, pl.password_hash);
+    const { merchant } = await findOrCreateMerchant(email, pl.name, pl.password_hash, pl.referral_code || null);
     return finishLogin(res, merchant, 'Account created', { is_new_user: true });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -375,9 +378,13 @@ router.post('/forgot/verify', async (req, res) => {
 // Admin Login
 router.post('/admin/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
+    if (ipLimited('al:' + (req.ip || 'x'), 10, HOUR)) return bad(res, 'Too many login attempts. Please try again later.', 429, { code: 'RATE_LIMIT' });
 
-    if (email !== process.env.ADMIN_EMAIL || password !== process.env.ADMIN_PASSWORD) {
+    // constant-time compare, and never allow an empty/unset env value to match
+    const okEmail = typeof email === 'string' && process.env.ADMIN_EMAIL && safeEq(email, process.env.ADMIN_EMAIL);
+    const okPass = typeof password === 'string' && process.env.ADMIN_PASSWORD && safeEq(password, process.env.ADMIN_PASSWORD);
+    if (!okEmail || !okPass) {
       return res.status(401).json({ success: false, message: 'Invalid admin credentials' });
     }
 

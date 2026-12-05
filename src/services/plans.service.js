@@ -1,12 +1,14 @@
 // HamroPay subscription plans: ek hi jagah (source of truth) jahan har plan ki limits likhi hain.
 // Har enforcement point (links, API orders, webhooks, accounts, commission, branding) isi file se limit leta hai.
 // null = unlimited.
+const crypto = require('crypto');
 const supabase = require('../config/supabase');
+const { checkPublicUrl } = require('./safeurl');
 
 const DAY = 24 * 60 * 60 * 1000;
 const DURATION_DAYS = 30;
 
-const PLANS = {
+const DEFAULT_PLANS = {
   FREE: {
     store_products: 5, name: 'FREE', price: 0, rank: 0,
     links_per_month: 50, link_expiry_days: 3, max_amount: 150, commission: 5,
@@ -58,9 +60,114 @@ const PLANS = {
   }
 };
 
+// Live plans = built-in defaults + optional overrides saved by the admin in table `plan_overrides`
+// (see migrations/001_plans_and_billing.sql). If the table is missing/empty, the defaults above are used.
+// Objects are updated IN PLACE, so every `P.PLANS.X` reference elsewhere in the code stays valid.
+const PLANS = JSON.parse(JSON.stringify(DEFAULT_PLANS));
 const ORDER = Object.keys(PLANS);
 const inr = (n) => '₹' + Number(n).toLocaleString('en-IN');
 const lookup = (name) => PLANS[String(name || '').trim().toUpperCase()] || null;
+
+
+// ---------- multi-month purchase (longer = cheaper per month) ----------
+const DURATIONS = [
+  { months: 1,  discount_percent: 0 },
+  { months: 3,  discount_percent: 2 },
+  { months: 6,  discount_percent: 5 },
+  { months: 12, discount_percent: 12 },
+  { months: 24, discount_percent: 25 }
+];
+
+// 30 days per month, but 12 / 24 months get a full 365 / 730 days (so a "1 year" plan is really a year).
+const daysFor = (months) => (months === 12 ? 365 : months === 24 ? 730 : DURATION_DAYS * months);
+
+// The ONLY place that decides what a multi-month purchase costs. Never trust an amount sent by the client.
+// Returns null if `months` is not one of DURATIONS.
+function priceFor(plan, months = 1) {
+  const opt = DURATIONS.find((d) => d.months === Number(months));
+  if (!opt || !plan || !(plan.price > 0)) return null;
+  const base = Math.round(plan.price * opt.months * 100) / 100;
+  const discount = Math.round(base * opt.discount_percent) / 100;
+  return {
+    months: opt.months,
+    monthly_price: plan.price,
+    base_price: base,
+    discount_percent: opt.discount_percent,
+    discount_amount: Math.round(discount * 100) / 100,
+    final_price: Math.round((base - discount) * 100) / 100,
+    duration_days: daysFor(opt.months)
+  };
+}
+
+// ---------- admin-editable plans (overrides on top of DEFAULT_PLANS) ----------
+const INT_OR_NULL = ['links_per_month', 'link_expiry_days', 'webhooks', 'store_products'];
+const BOOLS = ['api_orders', 'api_docs', 'advanced_api', 'custom_pages', 'qr_theme', 'branding', 'multiple_pages'];
+
+// Checks an admin's partial plan edit. Returns { ok:true, data } (only known, valid keys) or { ok:false, message }.
+function sanitizeOverride(name, input) {
+  const key = String(name || '').toUpperCase();
+  if (!DEFAULT_PLANS[key]) return { ok: false, message: `Unknown plan "${name}"` };
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, message: 'Send an object of fields to change' };
+  const out = {};
+  const num = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+  for (const [k, v] of Object.entries(input)) {
+    if (k === 'price') {
+      if (key === 'FREE' && v !== 0) return { ok: false, message: 'FREE plan price must stay 0' };
+      if (key !== 'FREE' && !(num(v, 1, 1000000))) return { ok: false, message: 'price must be a number between 1 and 1000000' };
+      out.price = v;
+    } else if (k === 'commission') {
+      if (!num(v, 0, 100)) return { ok: false, message: 'commission must be between 0 and 100' };
+      out.commission = v;
+    } else if (k === 'max_amount') {
+      if (v !== null && !num(v, 1, 100000000)) return { ok: false, message: 'max_amount must be a number or null (unlimited)' };
+      out.max_amount = v;
+    } else if (INT_OR_NULL.includes(k)) {
+      if (v !== null && !(Number.isInteger(v) && v >= 0 && v <= 100000000)) return { ok: false, message: `${k} must be a whole number or null (unlimited)` };
+      out[k] = v;
+    } else if (BOOLS.includes(k)) {
+      if (typeof v !== 'boolean') return { ok: false, message: `${k} must be true or false` };
+      out[k] = v;
+    } else if (k === 'accounts') {
+      if (!v || typeof v !== 'object') return { ok: false, message: 'accounts must be an object' };
+      const acc = {};
+      for (const t of ['fampay', 'paytm_mid', 'amazon']) {
+        if (v[t] === undefined) continue;
+        if (!(Number.isInteger(v[t]) && v[t] >= 0 && v[t] <= 20)) return { ok: false, message: `accounts.${t} must be a whole number 0-20` };
+        acc[t] = v[t];
+      }
+      out.accounts = acc;
+    } else {
+      return { ok: false, message: `"${k}" cannot be changed here` };
+    }
+  }
+  return { ok: true, data: out };
+}
+
+let overridesLoaded = false;
+async function refreshPlans() {
+  try {
+    const { data, error } = await supabase.from('plan_overrides').select('name, data');
+    if (error) throw error;
+    for (const k of Object.keys(DEFAULT_PLANS)) {
+      const row = (data || []).find((r) => String(r.name).toUpperCase() === k);
+      const chk = row ? sanitizeOverride(k, row.data) : { ok: true, data: {} };
+      const merged = { ...JSON.parse(JSON.stringify(DEFAULT_PLANS[k])), ...(chk.ok ? chk.data : {}) };
+      if (chk.ok && chk.data.accounts) merged.accounts = { ...DEFAULT_PLANS[k].accounts, ...chk.data.accounts };
+      merged.name = k; merged.rank = DEFAULT_PLANS[k].rank;
+      if (k === 'FREE') merged.price = 0;
+      Object.assign(PLANS[k], merged);
+    }
+    overridesLoaded = true;
+  } catch (e) {
+    // table not created yet (or DB hiccup): keep whatever we have (defaults) - never break the API
+    if (!overridesLoaded) console.warn('[plans] using built-in plans:', e && e.message);
+  }
+}
+function startPlanRefresh(everyMs = 60000) {
+  refreshPlans();
+  const t = setInterval(refreshPlans, everyMs);
+  if (t.unref) t.unref();
+}
 
 class PlanError extends Error {
   constructor(message, code = 'PLAN_LIMIT', status = 403) { super(message); this.code = code; this.status = status; }
@@ -167,8 +274,21 @@ async function sendWebhooks(merchant, payload) {
     if (!plan.api_orders) return 0;               // FREE: webhooks band
     let { urls } = await listWebhookUrls(merchant);
     if (plan.webhooks !== null) urls = urls.slice(0, plan.webhooks);
+    const body = JSON.stringify(payload);
+    // HMAC signature so the merchant can check the call really came from HamroPay:
+    //   X-HamroPay-Signature = hex( HMAC-SHA256( merchant api_key, raw request body ) )
+    const sig = crypto.createHmac('sha256', String(merchant.api_key || '')).update(body).digest('hex');
     urls.forEach((u) => {
-      fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => {});
+      checkPublicUrl(u).then((chk) => {
+        if (!chk.ok) { console.warn('[webhook] skipped unsafe url:', chk.reason); return; }
+        return fetch(u, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-HamroPay-Signature': sig },
+          body,
+          redirect: 'manual',                       // never follow a redirect into an internal address
+          signal: AbortSignal.timeout(8000)
+        });
+      }).catch(() => {});
     });
     return urls.length;
   } catch { return 0; }
@@ -193,14 +313,15 @@ async function checkCanBuy(merchantId, target) {
   return { ok: true, current, expires_at };
 }
 
-// Plan chalu karo (payment ho chuka). Same plan renew = baaki time + 30 din, warna aaj se 30 din.
-async function activatePlan(merchantId, target) {
+// Plan chalu karo (payment ho chuka). Same plan renew = baaki time + (30 x months) din, warna aaj se.
+async function activatePlan(merchantId, target, months = 1) {
+  const m = DURATIONS.some((d) => d.months === Number(months)) ? Number(months) : 1;
   const { plan: current, row, expires_at } = await getMerchantPlan(merchantId);
   let planRowId = null;
   const { data: pr } = await supabase.from('plans').select('id').eq('name', target.name).maybeSingle();
   if (pr) planRowId = pr.id;
   const base = current.name === target.name && expires_at && new Date(expires_at) > new Date() ? new Date(expires_at).getTime() : Date.now();
-  const newExpiry = new Date(base + DURATION_DAYS * DAY).toISOString();
+  const newExpiry = new Date(base + daysFor(m) * DAY).toISOString();
   const fields = { plan_name: target.name, expires_at: newExpiry, links_used: 0, withdrawals_used: 0, cycle_started_at: new Date().toISOString() };
   if (planRowId) fields.plan_id = planRowId;
   let error;
@@ -225,7 +346,7 @@ function publicPlan(p) {
 }
 
 module.exports = {
-  PLANS, ORDER, DURATION_DAYS, DAY, PlanError, lookup, getMerchantPlan,
+  PLANS, DEFAULT_PLANS, ORDER, DURATION_DAYS, DURATIONS, priceFor, sanitizeOverride, refreshPlans, startPlanRefresh, DAY, PlanError, lookup, getMerchantPlan,
   assertAmount, assertApi, assertFeature, assertAccountType, assertAccountCount, accountLimit,
   linkExpiryDate, commissionPercent, reserveLink, releaseLink,
   listWebhookUrls, sendWebhooks, effectiveBrandingMerchant, publicPlan, fail, checkCanBuy, activatePlan

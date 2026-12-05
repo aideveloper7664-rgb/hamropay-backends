@@ -1,28 +1,32 @@
 const jwt = require('jsonwebtoken');
 require('dotenv').config();
 
-const authMiddleware = (req, res, next) => {
+const authMiddleware = async (req, res, next) => {
   const apiKey = req.headers['x-api-key'];
-  
-  if (!apiKey) {
+
+  if (!apiKey || typeof apiKey !== 'string' || apiKey.length > 200) {
     return res.status(401).json({ success: false, message: 'API key required' });
   }
 
-  const supabase = require('../config/supabase');
-  
-  supabase
-    .from('merchants')
-    .select('*')
-    .eq('api_key', apiKey)
-    .eq('is_active', true)
-    .single()
-    .then(({ data, error }) => {
-      if (error || !data) {
-        return res.status(401).json({ success: false, message: 'Invalid API key' });
-      }
-      req.merchant = data;
-      next();
-    });
+  try {
+    const supabase = require('../config/supabase');
+    const { data, error } = await supabase
+      .from('merchants')
+      .select('*')
+      .eq('api_key', apiKey)
+      .eq('is_active', true)
+      .maybeSingle();
+
+    if (error || !data) {
+      return res.status(401).json({ success: false, message: 'Invalid API key' });
+    }
+    req.merchant = data;
+    return next();
+  } catch (e) {
+    // before: an unexpected error here left the request hanging forever
+    console.error('[auth] merchant lookup failed:', e && e.message);
+    return res.status(503).json({ success: false, message: 'Service temporarily unavailable. Please try again.' });
+  }
 };
 
 const adminMiddleware = async (req, res, next) => {

@@ -463,6 +463,10 @@ router.post('/webhooks', authMiddleware, async (req, res) => {
     if (!ok) {
       return res.status(400).json({ success: false, message: 'Webhook URL must be a valid http(s) URL' });
     }
+    const safe = await require('../services/safeurl').checkPublicUrl(url);
+    if (!safe.ok) {
+      return res.status(400).json({ success: false, message: `Webhook URL not allowed: ${safe.reason}` });
+    }
 
     const { plan } = await P.getMerchantPlan(req.merchant.id);
     if (!plan.api_orders || plan.webhooks === 0) {

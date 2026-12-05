@@ -4,6 +4,7 @@ const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const PL = require('../services/plans.service');
 const { checkPlanLimits } = require('./plans');
+const { parseAmount, changeBalance, rateLimit } = require('../services/balance.service');
 
 // Get Wallet Balance
 router.get('/balance', authMiddleware, async (req, res) => {
@@ -57,20 +58,44 @@ router.get('/transactions', authMiddleware, async (req, res) => {
 });
 
 // Withdraw Request
-router.post('/withdraw', authMiddleware, async (req, res) => {
+// Order of operations matters: money is taken from the wallet FIRST (atomic compare-and-set), and only then
+// is the request saved. If saving fails the money is put back. This stops two parallel requests from
+// withdrawing the same balance twice.
+router.post('/withdraw', authMiddleware, rateLimit({ windowMs: 60000, max: 10 }), async (req, res) => {
   try {
-    const { amount, upi_id, method, bank_name, account_number, ifsc_code, account_holder } = req.body;
+    const b = req.body || {};
+    const amount = parseAmount(b.amount, { min: 1, max: 1000000 });
+    const method = b.method === undefined || b.method === null || b.method === '' ? 'upi' : String(b.method);
 
-    if (!amount) {
-      return res.status(400).json({ success: false, message: 'Amount required' });
+    if (amount === null) {
+      return res.status(400).json({ success: false, message: 'Enter a valid amount (up to 2 decimals)' });
+    }
+    if (!['upi', 'bank'].includes(method)) {
+      return res.status(400).json({ success: false, message: 'Method must be upi or bank' });
     }
 
-    if (method === 'upi' && !upi_id) {
-      return res.status(400).json({ success: false, message: 'UPI ID required' });
-    }
-
-    if (method === 'bank' && (!bank_name || !account_number || !ifsc_code || !account_holder)) {
-      return res.status(400).json({ success: false, message: 'All bank details required' });
+    let details;
+    if (method === 'upi') {
+      const upi = String(b.upi_id || '').trim();
+      if (!/^[\w.\-]{2,64}@[A-Za-z0-9]{2,32}$/.test(upi)) {
+        return res.status(400).json({ success: false, message: 'Enter a valid UPI ID (like name@bank)' });
+      }
+      details = { upi_id: upi, bank_name: null, account_number: null, ifsc_code: null, account_holder: null };
+    } else {
+      const bank_name = String(b.bank_name || '').trim().slice(0, 80);
+      const account_number = String(b.account_number || '').trim();
+      const ifsc_code = String(b.ifsc_code || '').trim().toUpperCase();
+      const account_holder = String(b.account_holder || '').trim().slice(0, 80);
+      if (!bank_name || !account_holder) {
+        return res.status(400).json({ success: false, message: 'All bank details required' });
+      }
+      if (!/^\d{6,20}$/.test(account_number)) {
+        return res.status(400).json({ success: false, message: 'Enter a valid account number' });
+      }
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc_code)) {
+        return res.status(400).json({ success: false, message: 'Enter a valid IFSC code' });
+      }
+      details = { upi_id: null, bank_name, account_number, ifsc_code, account_holder };
     }
 
     // Check plan withdrawal limits
@@ -83,9 +108,10 @@ router.post('/withdraw', authMiddleware, async (req, res) => {
     const { data: settings } = await supabase
       .from('settings')
       .select('min_withdrawal')
-      .single();
+      .limit(1)
+      .maybeSingle();
 
-    const minWithdrawal = settings?.min_withdrawal || 100;
+    const minWithdrawal = Number(settings && settings.min_withdrawal) || 100;
 
     if (amount < minWithdrawal) {
       return res.status(400).json({
@@ -94,46 +120,26 @@ router.post('/withdraw', authMiddleware, async (req, res) => {
       });
     }
 
-    // Check wallet balance
-    const { data: wallet, error: walletError } = await supabase
-      .from('wallets')
-      .select('balance')
-      .eq('merchant_id', req.merchant.id)
-      .single();
-
-    if (walletError) throw walletError;
-
-    if (wallet.balance < amount) {
-      return res.status(400).json({ success: false, message: 'Insufficient balance' });
+    // 1) take the money (fails cleanly if balance is not enough, even with parallel requests)
+    const taken = await changeBalance('wallets', req.merchant.id, -amount);
+    if (!taken.ok) {
+      if (taken.reason === 'INSUFFICIENT') return res.status(400).json({ success: false, message: 'Insufficient balance' });
+      if (taken.reason === 'BUSY') return res.status(409).json({ success: false, message: 'Please try again in a moment.' });
+      return res.status(400).json({ success: false, message: 'Wallet not found' });
     }
 
-    // Create withdrawal request
+    // 2) save the request; if that fails give the money back
     const { data: withdrawal, error } = await supabase
       .from('withdrawals')
-      .insert([{
-        merchant_id: req.merchant.id,
-        amount,
-        upi_id: method === 'upi' ? upi_id : null,
-        method: method || 'upi',
-        bank_name: method === 'bank' ? bank_name : null,
-        account_number: method === 'bank' ? account_number : null,
-        ifsc_code: method === 'bank' ? ifsc_code : null,
-        account_holder: method === 'bank' ? account_holder : null,
-        status: 'pending'
-      }])
+      .insert([{ merchant_id: req.merchant.id, amount, method, ...details, status: 'pending' }])
       .select()
       .single();
 
-    if (error) throw error;
-
-    // Deduct balance
-    await supabase
-      .from('wallets')
-      .update({
-        balance: wallet.balance - amount,
-        updated_at: new Date().toISOString()
-      })
-      .eq('merchant_id', req.merchant.id);
+    if (error || !withdrawal) {
+      await changeBalance('wallets', req.merchant.id, amount);
+      console.error('[withdraw] insert failed, refunded:', error && error.message);
+      return res.status(500).json({ success: false, message: 'Could not submit the withdrawal. Your balance was not changed.' });
+    }
 
     return res.json({
       success: true,
@@ -141,7 +147,7 @@ router.post('/withdraw', authMiddleware, async (req, res) => {
       data: {
         withdrawal_id: withdrawal.id,
         amount,
-        method: method || 'upi',
+        method,
         status: 'pending'
       }
     });

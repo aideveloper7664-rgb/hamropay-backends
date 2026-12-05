@@ -3,10 +3,18 @@ const router = express.Router();
 const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const P = require('../services/plans.service');
+const { changeBalance, rateLimit } = require('../services/balance.service');
 
 // Public: 7 plans ki poori list (pricing page)
 router.get('/', (req, res) => {
   return res.json({ success: true, data: P.ORDER.map((k) => P.publicPlan(P.PLANS[k])) });
+});
+
+// Public: duration options + discount (for the "choose duration" step). Optional ?plan=BASIC adds the price of each option.
+router.get('/durations', (req, res) => {
+  const plan = req.query.plan ? P.lookup(req.query.plan) : null;
+  const data = P.DURATIONS.map((d) => (plan && plan.price > 0 ? P.priceFor(plan, d.months) : { ...d }));
+  return res.json({ success: true, data });
 });
 
 // Merchant: abhi ka plan + is cycle ka usage
@@ -38,7 +46,7 @@ router.get('/current', authMiddleware, async (req, res) => {
 });
 
 // Upgrade / renew via Hamro Cash (wallet balance). Sab plans 30 din ke.
-router.post('/upgrade', authMiddleware, async (req, res) => {
+router.post('/upgrade', authMiddleware, rateLimit({ windowMs: 60000, max: 10 }), async (req, res) => {
   try {
     const key = String((req.body && (req.body.plan_id || req.body.plan || req.body.plan_name)) || '').trim();
     if (!key) return res.status(400).json({ success: false, message: 'plan_id required' });
@@ -54,34 +62,35 @@ router.post('/upgrade', authMiddleware, async (req, res) => {
     const can = await P.checkCanBuy(req.merchant.id, target);
     if (!can.ok) return res.status(400).json({ success: false, message: can.message });
 
-    const { data: wallet } = await supabase.from('wallets').select('balance').eq('merchant_id', req.merchant.id).maybeSingle();
-    const balance = wallet ? Number(wallet.balance) : 0;
-    if (balance < target.price) {
-      return res.status(400).json({ success: false, message: `Insufficient Hamro Cash. Need ₹${target.price}, have ₹${balance}` });
-    }
+    // price comes from plan + months (never from the client)
+    const rawMonths = req.body && req.body.months;
+    const months = rawMonths === undefined || rawMonths === null || rawMonths === '' ? 1 : Number(rawMonths);
+    const pricing = P.priceFor(target, months);
+    if (!pricing) return res.status(400).json({ success: false, message: 'Invalid duration. Choose 1, 3, 6, 12 or 24 months.' });
 
-    // Paisa kaato (balance badla ho to fail -> double spend nahi)
-    const { data: paid } = await supabase.from('wallets')
-      .update({ balance: Math.round((balance - target.price) * 100) / 100, updated_at: new Date().toISOString() })
-      .eq('merchant_id', req.merchant.id).eq('balance', wallet.balance).select();
-    if (!paid || !paid.length) {
+    // Take the money atomically (fails cleanly if the balance is not enough or changed in between)
+    const taken = await changeBalance('wallets', req.merchant.id, -pricing.final_price);
+    if (!taken.ok) {
+      if (taken.reason === 'INSUFFICIENT' || taken.reason === 'NO_ROW') {
+        return res.status(400).json({ success: false, message: `Insufficient Hamro Cash. Need ₹${pricing.final_price}, have ₹${taken.balance || 0}` });
+      }
       return res.status(409).json({ success: false, message: 'Balance changed, please try again.' });
     }
 
     let activated;
     try {
-      activated = await P.activatePlan(req.merchant.id, target);
+      activated = await P.activatePlan(req.merchant.id, target, pricing.months);
     } catch (e) {
-      // Plan set na ho paya -> paisa wapas
-      await supabase.from('wallets').update({ balance: balance, updated_at: new Date().toISOString() }).eq('merchant_id', req.merchant.id);
+      // Plan could not be set -> give the money back
+      await changeBalance('wallets', req.merchant.id, pricing.final_price);
       return res.status(500).json({ success: false, message: 'Could not activate the plan. Your Hamro Cash was not charged.' });
     }
     const newExpiry = activated.expires_at;
 
     return res.json({
       success: true,
-      message: `${target.name} plan activated for ${P.DURATION_DAYS} days!`,
-      data: { plan_name: target.name, expires_at: newExpiry, charged: target.price }
+      message: `${target.name} plan activated for ${pricing.duration_days} days!`,
+      data: { plan_name: target.name, expires_at: newExpiry, charged: pricing.final_price, months: pricing.months, discount_percent: pricing.discount_percent }
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });

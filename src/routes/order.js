@@ -4,13 +4,15 @@ const { v4: uuidv4 } = require('uuid');
 const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const P = require('../services/plans.service');
+const { parseAmount, changeBalance, round2, rateLimit } = require('../services/balance.service');
 
 // Create Order
 router.post('/create', authMiddleware, async (req, res) => {
   try {
-    const { amount, customer_name, customer_email } = req.body;
+    const { customer_name, customer_email } = req.body || {};
+    const amount = parseAmount(req.body && req.body.amount, { min: 1, max: 1000000 });
 
-    if (!amount || amount <= 0) {
+    if (amount === null) {
       return res.status(400).json({ success: false, message: 'Valid amount required' });
     }
 
@@ -88,7 +90,7 @@ router.post('/create', authMiddleware, async (req, res) => {
 });
 
 // Verify UTR
-router.post('/verify', authMiddleware, async (req, res) => {
+router.post('/verify', authMiddleware, rateLimit({ windowMs: 60000, max: 20 }), async (req, res) => {
   try {
     const { order_id, utr } = req.body;
 
@@ -192,76 +194,43 @@ router.post('/verify', authMiddleware, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Payment not found. Check UTR and try again.' });
     }
 
-    // Check Hamro Credit balance
-    const { data: credit } = await supabase
-      .from('hamro_credits')
-      .select('balance, total_spent')
-      .eq('merchant_id', req.merchant.id)
-      .single();
-
-    // Calculate commission
+    // Commission (taken from Hamro Credits)
     const { plan: mPlan } = await P.getMerchantPlan(req.merchant.id);
     const commissionPercent = P.commissionPercent(mPlan);
-    const commission = (order.amount * commissionPercent) / 100;
-    const netAmount = order.amount - commission;
+    const orderAmount = Number(order.amount);
+    const commission = round2((orderAmount * commissionPercent) / 100);
+    const netAmount = round2(orderAmount - commission);
 
-    // Check sufficient credits
-    if (commission > 0 && (!credit || credit.balance < commission)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Insufficient Hamro Credits to process payment. Please purchase more credits.'
-      });
-    }
-
-    // Save transaction
+    // Save transaction first (UTR is unique, so a UTR can only ever settle one order)
     const { error: txnError } = await supabase
       .from('transactions')
       .insert([{
         order_id: order.id,
         merchant_id: req.merchant.id,
-        amount: order.amount,
+        amount: orderAmount,
         commission,
         net_amount: netAmount,
         utr,
         gmail_message_id: verified.messageId
       }]);
 
-    if (txnError) throw txnError;
+    if (txnError) {
+      const dup = txnError.code === '23505';
+      return res.status(400).json({ success: false, message: dup ? 'UTR already used' : 'Could not record the payment. Try again.' });
+    }
 
-    // Update order status
-    await supabase
-      .from('orders')
-      .update({ status: 'success', utr })
-      .eq('order_id', order_id);
-
-    // Credit merchant wallet (Hamro Cash)
-    const { data: wallet } = await supabase
-      .from('wallets')
-      .select('balance, total_earned')
-      .eq('merchant_id', req.merchant.id)
-      .single();
-
-    await supabase
-      .from('wallets')
-      .update({
-        balance: (wallet.balance || 0) + netAmount,
-        total_earned: (wallet.total_earned || 0) + netAmount,
-        updated_at: new Date().toISOString()
-      })
-      .eq('merchant_id', req.merchant.id);
-
-    if (commission > 0 && credit) {
-      // Deduct Hamro Credit (commission)
-      await supabase
-        .from('hamro_credits')
-        .update({
-          balance: credit.balance - commission,
-          total_spent: (credit.total_spent || 0) + commission,
-          updated_at: new Date().toISOString()
-        })
-        .eq('merchant_id', req.merchant.id);
-
-      // Save credit transaction
+    // Take the commission from Hamro Credits atomically. If credits ran out meanwhile, undo the record.
+    if (commission > 0) {
+      const taken = await changeBalance('hamro_credits', req.merchant.id, -commission, {
+        extra: (row) => ({ total_spent: round2((Number(row.total_spent) || 0) + commission) })
+      });
+      if (!taken.ok) {
+        await supabase.from('transactions').delete().eq('utr', utr).eq('merchant_id', req.merchant.id);
+        return res.status(400).json({
+          success: false,
+          message: 'Insufficient Hamro Credits to process payment. Please purchase more credits.'
+        });
+      }
       await supabase.from('credit_transactions').insert([{
         merchant_id: req.merchant.id,
         type: 'deduct',
@@ -270,6 +239,17 @@ router.post('/verify', authMiddleware, async (req, res) => {
         note: `Commission deducted for order ${order_id}`
       }]);
     }
+
+    // Mark order paid. (Only still-pending orders, so a parallel request can't pay it twice.)
+    await supabase
+      .from('orders')
+      .update({ status: 'success', utr })
+      .eq('order_id', order_id)
+      .eq('merchant_id', req.merchant.id)
+      .eq('status', 'pending');
+
+    // NOTE: the customer paid the merchant's OWN UPI account directly, so nothing is added to the Hamro Cash wallet.
+    // (The old code also added net amount to the wallet, which let a merchant withdraw money Hamro Pay never held.)
 
     // Fire webhooks (plan ki limit tak)
     P.sendWebhooks(req.merchant, {

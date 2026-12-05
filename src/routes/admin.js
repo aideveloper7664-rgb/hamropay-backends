@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const supabase = require('../config/supabase');
 const { adminMiddleware } = require('../middleware/auth');
+const { changeBalance } = require('../services/balance.service');
 
 // Get all merchants
 router.get('/merchants', adminMiddleware, async (req, res) => {
@@ -26,6 +27,8 @@ router.patch('/merchants/:id/toggle', adminMiddleware, async (req, res) => {
       .select('is_active')
       .eq('id', req.params.id)
       .single();
+
+    if (!merchant) return res.status(404).json({ success: false, message: 'Merchant not found' });
 
     const { error } = await supabase
       .from('merchants')
@@ -71,52 +74,53 @@ router.get('/withdrawals', adminMiddleware, async (req, res) => {
   }
 });
 
-// Approve withdrawal
+// Approve withdrawal (only a PENDING request can be approved - never one that was already rejected/refunded)
 router.patch('/withdrawals/:id/approve', adminMiddleware, async (req, res) => {
   try {
-    const { note } = req.body;
+    const note = req.body && req.body.note ? String(req.body.note).slice(0, 300) : null;
 
-    const { error } = await supabase
+    const { data: claimed, error } = await supabase
       .from('withdrawals')
       .update({ status: 'approved', note })
-      .eq('id', req.params.id);
+      .eq('id', req.params.id)
+      .eq('status', 'pending')
+      .select();
 
     if (error) throw error;
+    if (!claimed || !claimed.length) {
+      return res.status(409).json({ success: false, message: 'Withdrawal not found or already processed' });
+    }
     return res.json({ success: true, message: 'Withdrawal approved' });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
 });
 
-// Reject withdrawal
+// Reject withdrawal. The status is claimed first (pending -> rejected), so a double click or two admins
+// can never refund the same withdrawal twice.
 router.patch('/withdrawals/:id/reject', adminMiddleware, async (req, res) => {
   try {
-    const { note } = req.body;
+    const note = req.body && req.body.note ? String(req.body.note).slice(0, 300) : null;
 
-    // Get withdrawal details
-    const { data: withdrawal } = await supabase
-      .from('withdrawals')
-      .select('*')
-      .eq('id', req.params.id)
-      .single();
-
-    // Refund balance
-    const { data: wallet } = await supabase
-      .from('wallets')
-      .select('balance')
-      .eq('merchant_id', withdrawal.merchant_id)
-      .single();
-
-    await supabase
-      .from('wallets')
-      .update({ balance: wallet.balance + withdrawal.amount })
-      .eq('merchant_id', withdrawal.merchant_id);
-
-    // Update status
-    await supabase
+    const { data: claimed, error } = await supabase
       .from('withdrawals')
       .update({ status: 'rejected', note })
-      .eq('id', req.params.id);
+      .eq('id', req.params.id)
+      .eq('status', 'pending')
+      .select();
+
+    if (error) throw error;
+    if (!claimed || !claimed.length) {
+      return res.status(409).json({ success: false, message: 'Withdrawal not found or already processed' });
+    }
+    const withdrawal = claimed[0];
+
+    const refund = await changeBalance('wallets', withdrawal.merchant_id, Number(withdrawal.amount) || 0);
+    if (!refund.ok) {
+      // refund failed: put the request back to pending so nothing is lost, admin can retry
+      await supabase.from('withdrawals').update({ status: 'pending', note: null }).eq('id', withdrawal.id);
+      return res.status(500).json({ success: false, message: 'Could not refund the balance. Withdrawal is still pending, please retry.' });
+    }
 
     return res.json({ success: true, message: 'Withdrawal rejected and balance refunded' });
   } catch (err) {
@@ -145,7 +149,13 @@ router.get('/settings', adminMiddleware, async (req, res) => {
 
 router.post('/settings', adminMiddleware, async (req, res) => {
   try {
-    const { fampay_upi, fampay_qr, commission, min_withdrawal } = req.body;
+    const { fampay_upi, fampay_qr, commission, min_withdrawal } = req.body || {};
+    if (commission !== undefined && commission !== null && !(Number(commission) >= 0 && Number(commission) <= 100)) {
+      return res.status(400).json({ success: false, message: 'commission must be between 0 and 100' });
+    }
+    if (min_withdrawal !== undefined && min_withdrawal !== null && !(Number(min_withdrawal) >= 1)) {
+      return res.status(400).json({ success: false, message: 'min_withdrawal must be at least 1' });
+    }
 
     const { data: existing } = await supabase
       .from('settings')

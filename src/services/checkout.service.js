@@ -9,7 +9,7 @@ const GMAIL_PROVIDERS = ['fampay', 'amazon'];   // Paytm Gmail se nahi, sirf MID
 
 const SESSION_MINUTES = 8;      // payment-link checkout kitni der valid rahe
 const MAX_PAISE_SLOTS = 50;     // ek merchant ke max itne parallel pending checkouts (x.00 ... x.49)
-const round2 = (n) => Math.round(Number(n) * 100) / 100;
+const { round2, changeBalance } = require('./balance.service');
 
 // ---- helpers ----
 function decryptAppPassword(encrypted) {
@@ -102,12 +102,17 @@ async function settlePayment({ link = null, merchant, payAmount, utr, messageId,
     return { ok: false, status: 400, message: 'UTR already used' };
   }
 
-  if (commission > 0 && credit) {
-    await supabase.from('hamro_credits').update({
-      balance: round2(credit.balance - commission),
-      total_spent: round2((credit.total_spent || 0) + commission),
-      updated_at: new Date().toISOString()
-    }).eq('merchant_id', merchant.id);
+  // Take the commission from Hamro Credits atomically (two payments at once can't both spend the same credits).
+  // If credits ran out in the meantime, the payment record is undone and the caller gets the usual error.
+  if (commission > 0) {
+    const taken = await changeBalance('hamro_credits', merchant.id, -commission, {
+      extra: (row) => ({ total_spent: round2((Number(row.total_spent) || 0) + commission) })
+    });
+    if (!taken.ok) {
+      await supabase.from('transactions').delete().eq('order_id', order.id);
+      await supabase.from('orders').delete().eq('order_id', orderId);
+      return { ok: false, status: 400, message: 'Insufficient Hamro Credits. Please purchase more credits.' };
+    }
 
     await supabase.from('credit_transactions').insert([{
       merchant_id: merchant.id,

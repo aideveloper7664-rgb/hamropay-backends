@@ -35,6 +35,7 @@ const TABLES = {
   cashier_accounts: {},
   settings: {},
   plans: {},
+  plan_overrides: {},
   merchant_plans: {},
   merchant_webhooks: {},
   billing_orders: {},
