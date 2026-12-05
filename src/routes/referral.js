@@ -4,6 +4,9 @@ const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const { round2, changeBalance } = require('../services/balance.service');
 
+// Referral cashback (% of the referred merchant's FIRST credit purchase, paid in Hamro Credits). Change here.
+const CASHBACK_PERCENT = 25;
+
 // Get referral info
 router.get('/info', authMiddleware, async (req, res) => {
   try {
@@ -27,6 +30,7 @@ router.get('/info', authMiddleware, async (req, res) => {
       data: {
         referral_code: merchant.referral_code,
         referral_url: `${process.env.FRONTEND_URL}/register?ref=${merchant.referral_code}`,
+        cashback_percent: CASHBACK_PERCENT,
         total_referrals: totalReferrals,
         successful_referrals: successfulReferrals,
         total_earnings: totalEarnings,
@@ -53,8 +57,7 @@ const processReferralCashback = async (merchant_id, purchase_amount) => {
     const base = Number(purchase_amount);
     if (!Number.isFinite(base) || base <= 0) return;
 
-    // 25% cashback
-    const cashback = round2(base * 0.25);
+    const cashback = round2(base * CASHBACK_PERCENT / 100);
     if (cashback <= 0) return;
 
     // Claim the pending referral (atomic: only one request can flip it)
@@ -79,7 +82,7 @@ const processReferralCashback = async (merchant_id, purchase_amount) => {
       merchant_id: merchant.referred_by,
       type: 'purchase',
       amount: cashback,
-      note: `25% referral cashback from referred merchant's first deposit`
+      note: `${CASHBACK_PERCENT}% referral cashback from referred merchant's first credit purchase`
     }]);
   } catch (err) {
     console.error('Referral cashback error:', err.message);

@@ -166,9 +166,10 @@ async function convertToCredit(req, res, { fromTable, label }) {
 router.post('/bonus/convert-to-credit', authMiddleware, rateLimit({ windowMs: 60000, max: 15 }),
   (req, res) => convertToCredit(req, res, { fromTable: 'hamro_bonus', label: 'Hamro Bonus' }));
 
-// Convert Hamro Cash to Hamro Credit
-router.post('/cash/convert-to-credit', authMiddleware, rateLimit({ windowMs: 60000, max: 15 }),
-  (req, res) => convertToCredit(req, res, { fromTable: 'wallets', label: 'Hamro Cash' }));
+// Hamro Cash was removed (payments go straight to the merchant's UPI), so converting it is no longer possible.
+router.post('/cash/convert-to-credit', authMiddleware, (req, res) => {
+  return res.status(410).json({ success: false, code: 'ENDPOINT_RETIRED', message: 'Hamro Cash is no longer used.' });
+});
 
 // Admin — create promo code
 router.post('/admin/create', adminMiddleware, async (req, res) => {

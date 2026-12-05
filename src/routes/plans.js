@@ -3,7 +3,6 @@ const router = express.Router();
 const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const P = require('../services/plans.service');
-const { changeBalance, rateLimit } = require('../services/balance.service');
 
 // Public: 7 plans ki poori list (pricing page)
 router.get('/', (req, res) => {
@@ -45,56 +44,14 @@ router.get('/current', authMiddleware, async (req, res) => {
   }
 });
 
-// Upgrade / renew via Hamro Cash (wallet balance). Sab plans 30 din ke.
-router.post('/upgrade', authMiddleware, rateLimit({ windowMs: 60000, max: 10 }), async (req, res) => {
-  try {
-    const key = String((req.body && (req.body.plan_id || req.body.plan || req.body.plan_name)) || '').trim();
-    if (!key) return res.status(400).json({ success: false, message: 'plan_id required' });
-
-    // plan_id = plan ka naam (BASIC...) ya plans table ki UUID
-    let target = P.lookup(key);
-    if (!target) {
-      const { data: byId } = await supabase.from('plans').select('id, name').eq('id', key).maybeSingle();
-      if (byId) target = P.lookup(byId.name);
-    }
-    if (!target) return res.status(404).json({ success: false, message: 'Plan not found' });
-
-    const can = await P.checkCanBuy(req.merchant.id, target);
-    if (!can.ok) return res.status(400).json({ success: false, message: can.message });
-
-    // price comes from plan + months (never from the client)
-    const rawMonths = req.body && req.body.months;
-    const months = rawMonths === undefined || rawMonths === null || rawMonths === '' ? 1 : Number(rawMonths);
-    const pricing = P.priceFor(target, months);
-    if (!pricing) return res.status(400).json({ success: false, message: 'Invalid duration. Choose 1, 3, 6, 12 or 24 months.' });
-
-    // Take the money atomically (fails cleanly if the balance is not enough or changed in between)
-    const taken = await changeBalance('wallets', req.merchant.id, -pricing.final_price);
-    if (!taken.ok) {
-      if (taken.reason === 'INSUFFICIENT' || taken.reason === 'NO_ROW') {
-        return res.status(400).json({ success: false, message: `Insufficient Hamro Cash. Need ₹${pricing.final_price}, have ₹${taken.balance || 0}` });
-      }
-      return res.status(409).json({ success: false, message: 'Balance changed, please try again.' });
-    }
-
-    let activated;
-    try {
-      activated = await P.activatePlan(req.merchant.id, target, pricing.months);
-    } catch (e) {
-      // Plan could not be set -> give the money back
-      await changeBalance('wallets', req.merchant.id, pricing.final_price);
-      return res.status(500).json({ success: false, message: 'Could not activate the plan. Your Hamro Cash was not charged.' });
-    }
-    const newExpiry = activated.expires_at;
-
-    return res.json({
-      success: true,
-      message: `${target.name} plan activated for ${pricing.duration_days} days!`,
-      data: { plan_name: target.name, expires_at: newExpiry, charged: pricing.final_price, months: pricing.months, discount_percent: pricing.discount_percent }
-    });
-  } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
-  }
+// Paying with Hamro Cash was removed (there is no cash balance any more).
+// Plans are bought with UPI: POST /api/billing/checkout { kind: 'plan', plan, months }.
+router.post('/upgrade', authMiddleware, (req, res) => {
+  return res.status(410).json({
+    success: false,
+    code: 'ENDPOINT_RETIRED',
+    message: "Hamro Cash is no longer used. Buy a plan with UPI: POST /api/billing/checkout with { kind: 'plan', plan, months }."
+  });
 });
 
 // Purana helper (wallet.js use karta hai): withdraw limit + link limit check

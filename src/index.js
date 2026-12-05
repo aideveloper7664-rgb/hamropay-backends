@@ -19,6 +19,7 @@ app.use((req, res, next) => {
 app.use('/auth', require('./routes/auth'));
 app.use('/order', require('./routes/order'));
 app.use('/wallet', require('./routes/wallet'));
+app.use('/api/wallet', require('./routes/wallet'));   // same router; the frontend calls /api/wallet/balance
 app.use('/admin', require('./routes/adminPanel'));   // DB admin login + full-data admin API
 app.use('/admin', require('./routes/planAdmin'));    // edit plan price/limits (needs migrations/001)
 app.use('/admin', require('./routes/admin'));

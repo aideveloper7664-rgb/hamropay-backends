@@ -288,10 +288,13 @@ router.get('/active', authMiddleware, async (req, res) => {
       .maybeSingle();
 
     if (error || !data) {
+      // ?soft=1 -> "no cashier yet" is a normal answer (HTTP 200, data:null) so the browser console stays clean.
+      // Without it the old behaviour (404) is kept for older frontends.
+      if (req.query.soft) return res.json({ success: true, data: null, cashier: null, active: false });
       return res.status(404).json({ success: false, message: 'No active cashier found' });
     }
 
-    return res.json({ success: true, data, cashier: data });
+    return res.json({ success: true, data, cashier: data, active: true });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

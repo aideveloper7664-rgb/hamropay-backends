@@ -38,8 +38,7 @@ async function findOrCreateMerchant(email, name, passwordHash, referralCode) {
 
     if (createError) throw createError;
 
-    // Create wallet
-    await supabase.from('wallets').insert([{ merchant_id: newMerchant.id }]);
+    // (no wallet row any more: Hamro Pay does not hold merchant cash)
 
     // Auto 20 Hamro Credit
     await supabase.from('hamro_credits').insert([{
