@@ -245,6 +245,19 @@ router.get('/order-status/:orderId', devAuth, async (req, res) => {
   }
 });
 
+// redirect_url + ?hp_order=<order id>&hp_result=success|failed (the customer's browser is sent here after the result).
+// hp_result can be faked by anyone who types the URL: merchants must still confirm with order-status from their server.
+function withResult(url, orderId, status) {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    u.searchParams.set('hp_order', orderId);
+    // While pending there is no result yet (the pay page adds hp_result when it redirects); finished orders carry it
+    if (status !== 'pending') u.searchParams.set('hp_result', status === 'paid' || status === 'success' ? 'success' : 'failed');
+    return u.toString();
+  } catch (e) { return url; }
+}
+
 // ======================= PUBLIC (customer pay page / widget) =======================
 
 // Pay page ko order ki details
@@ -270,7 +283,7 @@ router.get('/public-order/:orderId', limitPublicOrder, async (req, res) => {
       embedded: !!s.embedded,
       expires_at: s.expires_at,
       server_time: new Date().toISOString(),
-      redirect_url: s.redirect_url || null
+      redirect_url: withResult(s.redirect_url, s.session_id, status)
     };
 
     // UPI / QR sirf live aur pending order ke liye

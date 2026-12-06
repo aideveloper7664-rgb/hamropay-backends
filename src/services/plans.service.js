@@ -284,7 +284,8 @@ async function sendWebhooks(merchant, payload) {
     const body = JSON.stringify(payload);
     // HMAC signature so the merchant can check the call really came from HamroPay:
     //   X-HamroPay-Signature = hex( HMAC-SHA256( merchant api_key, raw request body ) )
-    const sig = crypto.createHmac('sha256', String(merchant.api_key || '')).update(body).digest('hex');
+    // secret = the key the merchant uses for the API (hmpay_...)
+    const sig = crypto.createHmac('sha256', String(merchant.developer_api_key || merchant.api_key || '')).update(body).digest('hex');
     urls.forEach((u) => {
       checkPublicUrl(u).then((chk) => {
         if (!chk.ok) { console.warn('[webhook] skipped unsafe url:', chk.reason); return; }

@@ -57,7 +57,12 @@ const sendStatic = (file, type) => (req, res) => {
     if (err && !res.headersSent) res.status(404).send('Not found');
   });
 };
-app.get('/docs', sendStatic('docs.html', 'text/html; charset=utf-8'));
+// The full docs live on the frontend site (FRONTEND_URL/docs); keep the old backend page only as a fallback
+app.get('/docs', (req, res, next) => {
+  const fe = String(process.env.FRONTEND_URL || '').replace(/\/+$/, '');
+  if (/^https?:\/\//.test(fe)) return res.redirect(302, fe + '/docs');
+  return next();
+}, sendStatic('docs.html', 'text/html; charset=utf-8'));
 app.get('/docs.js', sendStatic('docs.js', 'application/javascript; charset=utf-8'));
 app.get('/hamropay-pay.js', sendStatic('hamropay-pay.js', 'application/javascript; charset=utf-8'));
 
