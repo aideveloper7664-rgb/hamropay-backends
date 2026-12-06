@@ -66,9 +66,10 @@ async function changeBalance(table, merchantId, delta, { extra = null, create = 
 
 // Tiny in-memory rate limiter (per key). Good enough for one instance; blocks brute force / spam.
 const hits = new Map();
-function rateLimit({ windowMs = 60000, max = 20, key = (req) => (req.merchant && req.merchant.id) || req.ip } = {}) {
+// name: groups requests of one kind into one bucket (needed for routes with ids in the path)
+function rateLimit({ windowMs = 60000, max = 20, name = null, key = (req) => (req.merchant && req.merchant.id) || req.ip } = {}) {
   return (req, res, next) => {
-    const k = `${req.baseUrl}${req.path}:${key(req)}`;
+    const k = `${name || (req.baseUrl + req.path)}:${key(req)}`;
     const now = Date.now();
     const arr = (hits.get(k) || []).filter((t) => now - t < windowMs);
     if (arr.length >= max) {
@@ -81,4 +82,16 @@ function rateLimit({ windowMs = 60000, max = 20, key = (req) => (req.merchant &&
   };
 }
 
-module.exports = { round2, parseAmount, changeBalance, rateLimit };
+// Counts FAILED attempts per key (e.g. wrong UTR guesses for one checkout). After `max` failures within
+// `windowMs` the key is blocked until the window passes. A success clears it.
+function attemptLimiter({ max = 10, windowMs = 15 * 60 * 1000 } = {}) {
+  const m = new Map();
+  const live = (k) => { const a = (m.get(k) || []).filter((t) => Date.now() - t < windowMs); m.set(k, a); return a; };
+  return {
+    blocked: (k) => live(k).length >= max,
+    fail: (k) => { const a = live(k); a.push(Date.now()); m.set(k, a); if (m.size > 5000) { for (const x of m.keys()) { m.delete(x); if (m.size < 2500) break; } } },
+    reset: (k) => m.delete(k)
+  };
+}
+
+module.exports = { round2, parseAmount, changeBalance, rateLimit, attemptLimiter };

@@ -8,6 +8,7 @@ const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const P = require('../services/plans.service');
 const { MAX_PAISE_SLOTS, round2, getActiveCashier, evaluateSession } = require('../services/checkout.service');
+const { rateLimit } = require('../services/balance.service');
 
 const frontendUrl = () => process.env.FRONTEND_URL || 'https://hamro-pay-kilj.vercel.app';
 const ORDER_MINUTES = 15;
@@ -19,11 +20,30 @@ const isUrl = (u) => { try { return ['http:', 'https:'].includes(new URL(String(
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const slugify = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
 const orderCode = () => 'ST' + Array.from(crypto.randomBytes(6)).map((b) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
+
 const sessionId = () => 'HP' + Date.now() + Array.from(crypto.randomBytes(4)).map((b) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
 
 async function myStore(merchantId) {
   const { data } = await supabase.from('stores').select('*').eq('merchant_id', merchantId).maybeSingle();
   return data || null;
+}
+
+// Public store pages have no login -> limit per visitor IP
+const ipKey = (req) => req.ip || 'x';
+const limitStoreView = rateLimit({ name: 'store-view', windowMs: 60000, max: 120, key: ipKey });
+const limitStoreCheckout = rateLimit({ name: 'store-checkout', windowMs: 60000, max: 10, key: ipKey });
+const limitStoreOrder = rateLimit({ name: 'store-order', windowMs: 60000, max: 60, key: ipKey });
+
+// Orders counted against the plan's monthly store-order limit: PAID orders this calendar month (UTC) plus orders
+// still waiting for payment from the last 20 minutes. (Old unpaid/abandoned orders don't count, so a stranger can't
+// use up a merchant's limit by starting checkouts and never paying.)
+async function storeOrdersThisMonth(merchantId) {
+  const d = new Date();
+  const start = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
+  const recent = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+  const { data: paid } = await supabase.from('store_orders').select('id').eq('merchant_id', merchantId).eq('status', 'paid').gte('created_at', start);
+  const { data: open } = await supabase.from('store_orders').select('id').eq('merchant_id', merchantId).eq('status', 'pending').gte('created_at', recent);
+  return (paid || []).length + (open || []).length;
 }
 
 // ======================= MERCHANT =======================
@@ -36,7 +56,8 @@ router.get('/', authMiddleware, async (req, res) => {
     return res.json({
       success: true,
       data: store ? { ...store, customization: undefined, url: `${frontendUrl()}/store/${store.slug}` } : null,
-      usage: { products_used: (prods || []).length, products_limit: plan.store_products },
+      usage: { products_used: (prods || []).length, products_limit: plan.store_products, orders_used: await storeOrdersThisMonth(req.merchant.id), orders_limit: plan.store_orders_per_month },
+      limits: { can_customize: !!plan.store_custom, can_hide_branding: !!plan.branding },
       plan: plan.name
     });
   } catch (err) { return bad(res, err.message, 500); }
@@ -280,7 +301,7 @@ router.get('/customize', authMiddleware, async (req, res) => {
     const store = await myStore(req.merchant.id);
     if (!store) return bad(res, 'Create your store first', 400, { code: 'NO_STORE' });
     const { plan } = await P.getMerchantPlan(req.merchant.id);
-    return res.json({ success: true, data: { customization: effectiveCustom(store.customization, plan), defaults: DEFAULT_CUSTOM, options: OPTIONS, text_limits: TEXT_MAX, can_hide_branding: !!plan.branding } });
+    return res.json({ success: true, data: { customization: effectiveCustom(store.customization, plan), defaults: DEFAULT_CUSTOM, options: OPTIONS, text_limits: TEXT_MAX, can_hide_branding: !!plan.branding, can_customize: !!plan.store_custom } });
   } catch (err) { return bad(res, err.message, 500); }
 });
 
@@ -290,6 +311,7 @@ router.put('/customize', authMiddleware, async (req, res) => {
     const store = await myStore(req.merchant.id);
     if (!store) return bad(res, 'Create your store first', 400, { code: 'NO_STORE' });
     const { plan } = await P.getMerchantPlan(req.merchant.id);
+    if (!plan.store_custom) return bad(res, `Store design (theme, colours, layout) is available from the BASIC plan (you are on ${plan.name}).`, 403, { code: 'PLAN_FEATURE' });
     const c = cleanCustom(req.body || {}, plan);
     if (c.error) return bad(res, c.error, c.code ? 403 : 400, c.code ? { code: c.code } : {});
     if (!Object.keys(c.value).length) return bad(res, 'Nothing to update');
@@ -316,7 +338,7 @@ async function publicStore(slug) {
   return data && data.is_active ? data : null;
 }
 
-router.get('/public/:slug', async (req, res) => {
+router.get('/public/:slug', limitStoreView, async (req, res) => {
   try {
     const store = await publicStore(req.params.slug);
     if (!store) return bad(res, 'Store not found', 404);
@@ -335,7 +357,7 @@ router.get('/public/:slug', async (req, res) => {
 });
 
 // Checkout: { items:[{product_id, qty}], customer:{name, phone, email, address, note} }
-router.post('/public/:slug/checkout', async (req, res) => {
+router.post('/public/:slug/checkout', limitStoreCheckout, async (req, res) => {
   try {
     const store = await publicStore(req.params.slug);
     if (!store) return bad(res, 'Store not found', 404);
@@ -350,6 +372,9 @@ router.post('/public/:slug/checkout', async (req, res) => {
     const m = (await supabase.from('merchants').select('*').eq('id', store.merchant_id).maybeSingle()).data;
     if (!m || m.is_active === false) return bad(res, 'Store is not available', 404);
     const { plan } = await P.getMerchantPlan(m.id);
+    if (plan.store_orders_per_month !== null && (await storeOrdersThisMonth(m.id)) >= plan.store_orders_per_month) {
+      return bad(res, 'This store cannot take new orders right now. Please contact the seller.', 403, { code: 'STORE_ORDER_LIMIT' });
+    }
 
     // Prices hamesha server se (client ki price par bharosa nahi)
     const lines = []; let total = 0;
@@ -412,7 +437,7 @@ router.post('/public/:slug/checkout', async (req, res) => {
 });
 
 // Customer order status (order_code anjaan aadmi guess nahi kar sakta). Yahin se payment auto-detect bhi chalta hai.
-router.get('/public/:slug/order/:code', async (req, res) => {
+router.get('/public/:slug/order/:code', limitStoreOrder, async (req, res) => {
   try {
     const store = await publicStore(req.params.slug);
     if (!store) return bad(res, 'Store not found', 404);

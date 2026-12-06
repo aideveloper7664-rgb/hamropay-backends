@@ -6,7 +6,21 @@ require('dotenv').config();
 const app = express();
 app.set('trust proxy', 1);   // Render proxy ke peeche asli client IP (OTP/rate-limit ke liye)
 
+app.disable('x-powered-by');
 app.use(cors());
+
+// Basic security headers on every response
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Strict-Transport-Security': 'max-age=15552000; includeSubDomains',
+    'Cross-Origin-Resource-Policy': 'cross-origin',   // the checkout widget script is loaded from merchants' sites
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+  });
+  next();
+});
 app.use(express.json({ limit: '200kb' }));   // was unlimited (default 100kb); keep it small and explicit
 
 // API responses kabhi cache na ho (admin/DB me badlav turant frontend ko dikhe)
@@ -52,10 +66,28 @@ app.get('/', (req, res) => {
   res.json({ name: 'HamroPay API', version: '2.0.0', status: 'running' });
 });
 
+// Unknown route -> JSON 404 (instead of an HTML page)
+app.use((req, res) => res.status(404).json({ success: false, message: 'Not found' }));
+
+// Last-resort error handler: bad JSON -> 400, everything else -> 500 WITHOUT leaking internals (stack / DB text)
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) return res.status(400).json({ success: false, message: 'Invalid JSON in request body' });
+  if (err && err.type === 'entity.too.large') return res.status(413).json({ success: false, message: 'Request body is too large' });
+  console.error('[error]', req.method, req.path, err && err.message);
+  return res.status(500).json({ success: false, message: 'Something went wrong. Please try again.' });
+});
+
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e && e.message));
+
 // Load admin-edited plans (falls back to built-in plans if the table is not created yet)
 require('./services/plans.service').startPlanRefresh();
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log(`HamroPay API running on port ${PORT}`);
-});
+// Exported so tests can start it on their own port; started here only when run as the main program
+module.exports = app;
+if (require.main === module) {
+  const PORT = process.env.PORT || 3000;
+  app.listen(PORT, () => {
+    console.log(`HamroPay API running on port ${PORT}`);
+  });
+}

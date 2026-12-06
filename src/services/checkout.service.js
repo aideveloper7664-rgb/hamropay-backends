@@ -124,10 +124,17 @@ async function settlePayment({ link = null, merchant, payAmount, utr, messageId,
   }
 
   if (link) {
-    await supabase.from('payment_links').update({
-      total_collected: round2((link.total_collected || 0) + payAmount),
-      total_orders: (link.total_orders || 0) + 1
-    }).eq('link_id', link.link_id);
+    // Counters are updated with compare-and-set (re-read + retry), so two payments at the same moment both count
+    // and the "usage limit" of a link can't be overshot by stale numbers.
+    for (let i = 0; i < 6; i++) {
+      const { data: cur } = await supabase.from('payment_links').select('total_collected, total_orders').eq('link_id', link.link_id).maybeSingle();
+      if (!cur) break;
+      const { data: upd } = await supabase.from('payment_links').update({
+        total_collected: round2((Number(cur.total_collected) || 0) + payAmount),
+        total_orders: (Number(cur.total_orders) || 0) + 1
+      }).eq('link_id', link.link_id).eq('total_orders', cur.total_orders).select();
+      if (upd && upd.length) break;
+    }
   }
 
   P.sendWebhooks(merchant, {

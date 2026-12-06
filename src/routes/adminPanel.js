@@ -36,6 +36,7 @@ const TABLES = {
   settings: {},
   plans: {},
   plan_overrides: {},
+  platform_settings: {},
   merchant_plans: {},
   merchant_webhooks: {},
   billing_orders: {},

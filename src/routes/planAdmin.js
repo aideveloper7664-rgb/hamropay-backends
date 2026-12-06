@@ -16,7 +16,7 @@ const fail = (res, code, message) => res.status(code).json({ success: false, mes
 async function audit(req, action, name, before, after) {
   try {
     await supabase.from('admin_audit_log').insert([{
-      admin_id: req.admin.aid, admin_email: req.admin.email, action, table_name: 'plan_overrides',
+      admin_id: req.admin.aid, admin_email: req.admin.email, action, table_name: action.startsWith('setting') ? 'platform_settings' : 'plan_overrides',
       row_id: name, before_data: before || null, after_data: after || null,
       ip: (req.headers['x-forwarded-for'] || req.ip || '').toString().split(',')[0].trim()
     }]);
@@ -67,6 +67,36 @@ router.delete('/plans/:name', dbAdminMiddleware, async (req, res) => {
   } catch (err) {
     return fail(res, 500, err.message);
   }
+});
+
+// ---------------- platform settings (referral %, ...) ----------------
+//   GET    /admin/settings            all editable settings with current value + default
+//   PUT    /admin/settings/:key       { "value": 18 }     e.g. key = referral_cashback_percent
+//   DELETE /admin/settings/:key       back to default
+const Settings = require('../services/settings.service');
+
+router.get('/settings', dbAdminMiddleware, async (req, res) => ok(res, await Settings.getAll()));
+
+router.put('/settings/:key', dbAdminMiddleware, async (req, res) => {
+  try {
+    const key = String(req.params.key || '');
+    const before = (await Settings.getAll()).find((s) => s.key === key);
+    const r = await Settings.set(key, req.body && req.body.value, req.admin.email);
+    if (!r.ok) return fail(res, 400, r.message);
+    await audit(req, 'setting_update', key, before && before.value, r.value);
+    return ok(res, { key, value: r.value }, { message: `${key} updated` });
+  } catch (err) { return fail(res, 500, err.message); }
+});
+
+router.delete('/settings/:key', dbAdminMiddleware, async (req, res) => {
+  try {
+    const key = String(req.params.key || '');
+    const before = (await Settings.getAll()).find((s) => s.key === key);
+    const r = await Settings.reset(key);
+    if (!r.ok) return fail(res, 400, r.message);
+    await audit(req, 'setting_reset', key, before && before.value, null);
+    return ok(res, { key }, { message: `${key} reset to default` });
+  } catch (err) { return fail(res, 500, err.message); }
 });
 
 module.exports = router;

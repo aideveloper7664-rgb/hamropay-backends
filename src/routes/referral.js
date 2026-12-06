@@ -4,8 +4,7 @@ const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const { round2, changeBalance } = require('../services/balance.service');
 
-// Referral cashback (% of the referred merchant's FIRST credit purchase, paid in Hamro Credits). Change here.
-const CASHBACK_PERCENT = 25;
+const Settings = require('../services/settings.service');   // referral % lives in the DB (admin can edit), default 18
 
 // Get referral info
 router.get('/info', authMiddleware, async (req, res) => {
@@ -30,7 +29,7 @@ router.get('/info', authMiddleware, async (req, res) => {
       data: {
         referral_code: merchant.referral_code,
         referral_url: `${process.env.FRONTEND_URL}/register?ref=${merchant.referral_code}`,
-        cashback_percent: CASHBACK_PERCENT,
+        cashback_percent: await Settings.get('referral_cashback_percent'),
         total_referrals: totalReferrals,
         successful_referrals: successfulReferrals,
         total_earnings: totalEarnings,
@@ -57,7 +56,8 @@ const processReferralCashback = async (merchant_id, purchase_amount) => {
     const base = Number(purchase_amount);
     if (!Number.isFinite(base) || base <= 0) return;
 
-    const cashback = round2(base * CASHBACK_PERCENT / 100);
+    const percent = await Settings.get('referral_cashback_percent');
+    const cashback = round2(base * percent / 100);
     if (cashback <= 0) return;
 
     // Claim the pending referral (atomic: only one request can flip it)
@@ -82,7 +82,7 @@ const processReferralCashback = async (merchant_id, purchase_amount) => {
       merchant_id: merchant.referred_by,
       type: 'purchase',
       amount: cashback,
-      note: `${CASHBACK_PERCENT}% referral cashback from referred merchant's first credit purchase`
+      note: `${percent}% referral cashback from referred merchant's first credit purchase`
     }]);
   } catch (err) {
     console.error('Referral cashback error:', err.message);
@@ -100,6 +100,9 @@ const registerReferral = async (newMerchantId, referralCode) => {
     if (!referrer || referrer.is_active === false || referrer.id === newMerchantId) return false;
     await supabase.from('merchants').update({ referred_by: referrer.id }).eq('id', newMerchantId);
     await supabase.from('referrals').insert([{ referrer_id: referrer.id, referred_id: newMerchantId, status: 'pending', cashback_amount: 0 }]);
+    // optional welcome bonus for the new merchant (admin sets the amount; 0 = off)
+    const bonus = await Settings.get('referral_signup_bonus');
+    if (bonus > 0) await changeBalance('hamro_bonus', newMerchantId, bonus, { create: true });
     return true;
   } catch (err) {
     console.error('Register referral error:', err.message);

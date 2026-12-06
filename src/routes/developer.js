@@ -6,6 +6,13 @@ const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const { resolveBranding } = require('../services/themes');
 const P = require('../services/plans.service');
+const { rateLimit } = require('../services/balance.service');
+const ipKey = (req) => req.ip || 'x';
+const limitPublicOrder = rateLimit({ name: 'dev-public-order', windowMs: 60000, max: 120, key: ipKey });
+const limitPublicStatus = rateLimit({ name: 'dev-public-status', windowMs: 60000, max: 90, key: ipKey });
+const limitPublicCancel = rateLimit({ name: 'dev-public-cancel', windowMs: 60000, max: 30, key: ipKey });
+const limitTestAction = rateLimit({ name: 'dev-test-action', windowMs: 60000, max: 30, key: ipKey });
+const limitCreateOrder = rateLimit({ name: 'dev-create-order', windowMs: 60000, max: 120, key: (req) => (req.merchant && req.merchant.id) || ipKey(req) });
 const { MAX_PAISE_SLOTS, round2, buildUpiUri, getActiveCashier, evaluateSession } = require('../services/checkout.service');
 
 const ORDER_MINUTES = 15;                                         // developer order kitni der valid rahe
@@ -128,7 +135,7 @@ async function findApiOrder(orderId, merchantId = null) {
 // ======================= DEVELOPER API =======================
 
 // Create order
-router.post('/create-order', devAuth, async (req, res) => {
+router.post('/create-order', devAuth, limitCreateOrder, async (req, res) => {
   try {
     const v = validateCreateOrder(req.body || {}, req.plan.max_amount === null ? Infinity : req.plan.max_amount, req.plan.name);
     if (v.errors.length) {
@@ -241,7 +248,7 @@ router.get('/order-status/:orderId', devAuth, async (req, res) => {
 // ======================= PUBLIC (customer pay page / widget) =======================
 
 // Pay page ko order ki details
-router.get('/public-order/:orderId', async (req, res) => {
+router.get('/public-order/:orderId', limitPublicOrder, async (req, res) => {
   try {
     const s = await findApiOrder(req.params.orderId);
     if (!s) return res.status(404).json({ success: false, message: 'Order not found' });
@@ -282,7 +289,7 @@ router.get('/public-order/:orderId', async (req, res) => {
 });
 
 // Page / widget har ~3 second me ye poochta hai (payment mile to backend khud confirm kar deta hai)
-router.get('/public-order-status/:orderId', async (req, res) => {
+router.get('/public-order-status/:orderId', limitPublicStatus, async (req, res) => {
   try {
     const s = await findApiOrder(req.params.orderId);
     if (!s) return res.status(404).json({ success: false, message: 'Order not found' });
@@ -309,7 +316,7 @@ router.get('/public-order-status/:orderId', async (req, res) => {
 });
 
 // Customer "Cancel payment"
-router.post('/public-cancel/:orderId', async (req, res) => {
+router.post('/public-cancel/:orderId', limitPublicCancel, async (req, res) => {
   try {
     const { data, error } = await supabase
       .from('checkout_sessions')
@@ -327,7 +334,7 @@ router.post('/public-cancel/:orderId', async (req, res) => {
 });
 
 // Test mode simulator: Successfully / Failed / Cancelled (sirf test orders par, koi paisa nahi hilta)
-router.post('/test-action/:orderId', async (req, res) => {
+router.post('/test-action/:orderId', limitTestAction, async (req, res) => {
   try {
     const action = req.body && req.body.action;
     if (!['success', 'failed', 'cancelled'].includes(action)) {
@@ -412,6 +419,58 @@ async function generateKey(req, res) {
 }
 router.post('/token/generate', authMiddleware, portalGuard, generateKey);
 router.post('/token/regenerate', authMiddleware, portalGuard, generateKey);
+
+// ---------------- PAYMENT ROUTING (lives in the API section) ----------------
+// Decides which connected account (FamPay / Paytm MID / Amazon Pay) customers pay into. It applies to API orders,
+// payment links and store checkouts alike: only ONE account is active at a time.
+//   GET /api/developer/routing           -> accounts + which one is active + what is connected
+//   PUT /api/developer/routing           -> { cashier_id }  switch the active account
+const maskUpi = (u) => { const s = String(u || ''); const [n, h] = s.split('@'); return h ? `${n.slice(0, 2)}${'*'.repeat(Math.max(2, n.length - 2))}@${h}` : s.slice(0, 2) + '***'; };
+const TYPE_LABEL = { fampay: 'FamPay', amazon: 'Amazon Pay', paytm: 'Paytm', paytm_mid: 'Paytm' };
+
+async function routingView(merchantId) {
+  const { data } = await supabase.from('cashier_accounts')
+    .select('id, type, upi_id, phone, is_active, created_at').eq('merchant_id', merchantId).order('created_at', { ascending: true });
+  const { plan } = await P.getMerchantPlan(merchantId);
+  const accounts = (data || []).map((a) => {
+    let allowed = true;
+    try { P.assertAccountType(plan, a.type, a.type); } catch { allowed = false; }
+    return { id: a.id, type: a.type, label: TYPE_LABEL[a.type] || a.type, upi_id: maskUpi(a.upi_id), is_active: !!a.is_active, allowed_by_plan: allowed };
+  });
+  const connected = { fampay: false, paytm_mid: false, amazon: false };
+  accounts.forEach((a) => { const k = a.type === 'paytm' ? 'paytm_mid' : a.type; if (k in connected) connected[k] = true; });
+  const active = accounts.find((a) => a.is_active) || null;
+  return { accounts, active_id: active ? active.id : null, active_type: active ? active.type : null, connected, plan: plan.name };
+}
+
+router.get('/routing', authMiddleware, async (req, res) => {
+  try {
+    const v = await routingView(req.merchant.id);
+    return res.json({ success: true, data: { ...v, mode: req.merchant.mode || 'live' } });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/routing', authMiddleware, rateLimit({ windowMs: 60000, max: 20 }), async (req, res) => {
+  try {
+    const id = req.body && req.body.cashier_id;
+    if (!id || typeof id !== 'string' || id.length > 64) return res.status(400).json({ success: false, message: 'cashier_id required' });
+    const { data: target } = await supabase.from('cashier_accounts').select('id, type').eq('id', id).eq('merchant_id', req.merchant.id).maybeSingle();
+    if (!target) return res.status(404).json({ success: false, message: 'Account not found' });
+    const { plan } = await P.getMerchantPlan(req.merchant.id);
+    try { P.assertAccountType(plan, target.type, target.type); } catch (e) { if (P.fail(res, e)) return; throw e; }
+
+    await supabase.from('cashier_accounts').update({ is_active: false }).eq('merchant_id', req.merchant.id);
+    const { error } = await supabase.from('cashier_accounts').update({ is_active: true }).eq('id', id).eq('merchant_id', req.merchant.id);
+    if (error) throw error;
+
+    const v = await routingView(req.merchant.id);
+    return res.json({ success: true, message: `Payments now go to ${TYPE_LABEL[target.type] || target.type}`, data: { ...v, mode: req.merchant.mode || 'live' } });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
 
 // Set mode (live/test): account-wide, create-order aur sab developer orders par lagu
 router.post('/mode', authMiddleware, portalGuard, async (req, res) => {

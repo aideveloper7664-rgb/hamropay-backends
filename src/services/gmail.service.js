@@ -1,29 +1,25 @@
 const imapSimple = require('imap-simple');
 require('dotenv').config();
 
+// Always verify Gmail's TLS certificate. (Before, the first attempt had rejectUnauthorized:false, so anyone able to
+// sit between the server and Gmail could read the merchant's app-password.)
 const connectIMAP = async (email, password) => {
-  const configs = [
-    { host: 'imap.gmail.com', port: 993, tls: true, tlsOptions: { rejectUnauthorized: false } },
-    { host: 'imap.gmail.com', port: 993, tls: true },
-  ];
-
-  for (const imapConfig of configs) {
-    try {
-      const connection = await imapSimple.connect({
-        imap: {
-          user: email,
-          password: password.replace(/\s/g, ''),
-          authTimeout: 10000,
-          connTimeout: 15000,
-          ...imapConfig
-        }
-      });
-      return connection;
-    } catch (e) {
-      continue;
-    }
+  try {
+    return await imapSimple.connect({
+      imap: {
+        user: email,
+        password: String(password || '').replace(/\s/g, ''),
+        host: 'imap.gmail.com',
+        port: 993,
+        tls: true,
+        tlsOptions: { rejectUnauthorized: true, servername: 'imap.gmail.com' },
+        authTimeout: 10000,
+        connTimeout: 15000
+      }
+    });
+  } catch (e) {
+    throw new Error('IMAP connection failed');
   }
-  throw new Error('IMAP connection failed');
 };
 
 // Verify UTR using admin Gmail
