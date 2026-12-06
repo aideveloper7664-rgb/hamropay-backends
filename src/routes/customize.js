@@ -16,9 +16,18 @@ function settingsOf(m) {
     logo_url: m.checkout_logo_url || null,
     footer: m.checkout_footer || null,
     shape: T.SHAPES[m.checkout_shape] ? m.checkout_shape : T.DEFAULTS.shape,
-    font: T.FONTS[m.checkout_font] ? m.checkout_font : T.DEFAULTS.font
+    font: T.FONTS[m.checkout_font] ? m.checkout_font : T.DEFAULTS.font,
+    layout: T.LAYOUTS[m.checkout_layout] ? m.checkout_layout : T.DEFAULTS.layout,
+    pattern: T.PATTERNS[m.checkout_pattern] ? m.checkout_pattern : T.DEFAULTS.pattern,
+    button: T.BUTTONS[m.checkout_button] ? m.checkout_button : T.DEFAULTS.button,
+    title: m.checkout_title || null,
+    success_msg: m.checkout_success_msg || null,
+    support: m.checkout_support || null
   };
 }
+
+const MIGRATION_RE = /checkout_(layout|pattern|button|title|success_msg|support)/;
+const migrationNeeded = (res) => res.status(503).json({ success: false, code: 'MIGRATION_NEEDED', message: 'Run migrations/004_checkout_customization.sql in Supabase first.' });
 
 // Public: saare themes (customize page ki gallery)
 router.get('/themes', (req, res) => {
@@ -48,8 +57,8 @@ router.put('/', authMiddleware, async (req, res) => {
     // PLAN: kaun si customization allowed hai
     const { plan } = await P.getMerchantPlan(req.merchant.id);
     const wants = (k) => b[k] !== undefined && b[k] !== null && b[k] !== '';
-    const lookFields = ['theme', 'color', 'shape', 'font'].filter(wants);
-    const brandFields = ['brand_name', 'logo_url', 'footer'].filter(wants);
+    const lookFields = ['theme', 'color', 'shape', 'font', 'layout', 'pattern', 'button'].filter(wants);
+    const brandFields = ['brand_name', 'logo_url', 'footer', 'title', 'success_msg', 'support'].filter(wants);
     if (lookFields.length && !(plan.custom_pages || plan.qr_theme)) {
       return res.status(403).json({ success: false, code: 'PLAN_FEATURE', message: `Custom payment pages & QR theme customization are available from the BUSINESS plan (you are on ${plan.name}).` });
     }
@@ -93,12 +102,23 @@ router.put('/', authMiddleware, async (req, res) => {
       if (!T.FONTS[b.font]) errors.push({ field: 'font', msg: 'Unknown font' });
       else patch.checkout_font = b.font;
     }
+    for (const [k, map, col] of [['layout', T.LAYOUTS, 'checkout_layout'], ['pattern', T.PATTERNS, 'checkout_pattern'], ['button', T.BUTTONS, 'checkout_button']]) {
+      if (b[k] === undefined) continue;
+      if (!map[b[k]]) errors.push({ field: k, msg: `Unknown ${k}` });
+      else patch[col] = b[k];
+    }
+    for (const [k, col] of [['title', 'checkout_title'], ['success_msg', 'checkout_success_msg'], ['support', 'checkout_support']]) {
+      if (b[k] === undefined) continue;
+      if (b[k] === null) patch[col] = null;
+      else if (typeof b[k] !== 'string') errors.push({ field: k, msg: `${k} must be text` });
+      else patch[col] = cleanText(b[k], T.LIMITS[k]) || null;
+    }
 
     if (errors.length) return res.status(400).json({ success: false, message: 'Validation failed', errors });
     if (Object.keys(patch).length === 0) return res.status(400).json({ success: false, message: 'Nothing to update' });
 
     const { data: m, error } = await supabase.from('merchants').update(patch).eq('id', req.merchant.id).select('*').maybeSingle();
-    if (error) throw error;
+    if (error) { if (MIGRATION_RE.test(error.message || '')) return migrationNeeded(res); throw error; }
     if (!m) return res.status(404).json({ success: false, message: 'Merchant not found' });
 
     return res.json({ success: true, message: 'Checkout page updated', data: { settings: settingsOf(m), branding: T.resolveBranding(m) } });
@@ -121,7 +141,13 @@ router.post('/preview', authMiddleware, (req, res) => {
     checkout_logo_url: logo,
     checkout_footer: typeof b.footer === 'string' ? (cleanText(b.footer, lim.footer) || null) : null,
     checkout_shape: T.SHAPES[b.shape] ? b.shape : undefined,
-    checkout_font: T.FONTS[b.font] ? b.font : undefined
+    checkout_font: T.FONTS[b.font] ? b.font : undefined,
+    checkout_layout: T.LAYOUTS[b.layout] ? b.layout : undefined,
+    checkout_pattern: T.PATTERNS[b.pattern] ? b.pattern : undefined,
+    checkout_button: T.BUTTONS[b.button] ? b.button : undefined,
+    checkout_title: typeof b.title === 'string' ? (cleanText(b.title, lim.title) || null) : null,
+    checkout_success_msg: typeof b.success_msg === 'string' ? (cleanText(b.success_msg, lim.success_msg) || null) : null,
+    checkout_support: typeof b.support === 'string' ? (cleanText(b.support, lim.support) || null) : null
   };
   return res.json({ success: true, data: { branding: T.resolveBranding(draft) } });
 });
@@ -131,9 +157,11 @@ router.post('/reset', authMiddleware, async (req, res) => {
   try {
     const { data: m, error } = await supabase.from('merchants').update({
       checkout_theme: T.DEFAULTS.theme, checkout_color: null, checkout_brand_name: null,
-      checkout_logo_url: null, checkout_footer: null, checkout_shape: T.DEFAULTS.shape, checkout_font: T.DEFAULTS.font
+      checkout_logo_url: null, checkout_footer: null, checkout_shape: T.DEFAULTS.shape, checkout_font: T.DEFAULTS.font,
+      checkout_layout: T.DEFAULTS.layout, checkout_pattern: T.DEFAULTS.pattern, checkout_button: T.DEFAULTS.button,
+      checkout_title: null, checkout_success_msg: null, checkout_support: null
     }).eq('id', req.merchant.id).select('*').maybeSingle();
-    if (error) throw error;
+    if (error) { if (MIGRATION_RE.test(error.message || '')) return migrationNeeded(res); throw error; }
     if (!m) return res.status(404).json({ success: false, message: 'Merchant not found' });
     return res.json({ success: true, message: 'Checkout page reset to default', data: { settings: settingsOf(m), branding: T.resolveBranding(m) } });
   } catch (err) {

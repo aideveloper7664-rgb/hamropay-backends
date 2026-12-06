@@ -306,8 +306,8 @@ async function sendWebhooks(merchant, payload) {
 function effectiveBrandingMerchant(merchant, plan) {
   if (!merchant) return merchant;
   const m = { ...merchant };
-  if (!plan.custom_pages && !plan.qr_theme) { m.checkout_theme = null; m.checkout_color = null; m.checkout_shape = null; m.checkout_font = null; }
-  if (!plan.branding) { m.checkout_brand_name = null; m.checkout_logo_url = null; m.checkout_footer = null; }
+  if (!plan.custom_pages && !plan.qr_theme) { m.checkout_theme = null; m.checkout_color = null; m.checkout_shape = null; m.checkout_font = null; m.checkout_layout = null; m.checkout_pattern = null; m.checkout_button = null; }
+  if (!plan.branding) { m.checkout_brand_name = null; m.checkout_logo_url = null; m.checkout_footer = null; m.checkout_title = null; m.checkout_success_msg = null; m.checkout_support = null; }
   return m;
 }
 

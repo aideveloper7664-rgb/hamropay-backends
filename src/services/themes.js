@@ -70,8 +70,40 @@ const THEMES = [
     text: '#1e1146', muted: '#5f4f94', accent: '#7c3aed', accent2: '#5b21b6', onAccent: '#ffffff' },
   { id: 'sky', name: 'Sky', group: 'Light', mode: 'light', base: '#f0f9ff',
     bg: '#f0f9ff', surface: '#ffffff', surface2: '#e0f2fe', border: '#bae0f7',
-    text: '#082f49', muted: '#476a85', accent: '#0284c7', accent2: '#075985', onAccent: '#ffffff' }
+    text: '#082f49', muted: '#476a85', accent: '#0284c7', accent2: '#075985', onAccent: '#ffffff' },
+  // ---------- MORE (v2) ----------
+  { id: 'zenith', name: 'Zenith Violet', group: 'Dark', mode: 'dark', base: '#0b0b10',
+    bg: 'radial-gradient(ellipse at top, #1f1147 0%, #0b0b10 62%)', surface: '#14141b', surface2: '#1c1c26', border: '#2a2a3a',
+    text: '#f3f3f9', muted: '#9a9ab0', accent: '#8b5cf6', accent2: '#5b21b6', onAccent: '#ffffff' },
+  { id: 'carbon', name: 'Carbon Lime', group: 'Dark', mode: 'dark', base: '#0a0a0a',
+    bg: '#0a0a0a', surface: '#131313', surface2: '#1b1b1b', border: '#2b2b2b',
+    text: '#f5f5f5', muted: '#9a9a9a', accent: '#a3e635', accent2: '#65a30d', onAccent: '#0b1203' },
+  { id: 'matrix', name: 'Matrix', group: 'Dark', mode: 'dark', base: '#020a04',
+    bg: '#020a04', surface: '#06130a', surface2: '#0a1d10', border: '#12391d',
+    text: '#d6ffe3', muted: '#6fbf88', accent: '#22ff6a', accent2: '#0aa540', onAccent: '#02140a' },
+  { id: 'ruby', name: 'Ruby', group: 'Dark', mode: 'dark', base: '#12040a',
+    bg: 'radial-gradient(ellipse at top, #4a0a22 0%, #12040a 65%)', surface: '#1d0910', surface2: '#2a0f19', border: '#561a2e',
+    text: '#fff1f4', muted: '#d9a1b0', accent: '#f43f5e', accent2: '#9f1239', onAccent: '#ffffff' },
+  { id: 'twilight', name: 'Twilight', group: 'Gradient', mode: 'dark', base: '#0b0720',
+    bg: 'linear-gradient(160deg, #0b0720 0%, #1b1450 55%, #3b1a6b 100%)', surface: '#120d36', surface2: '#1a1348', border: '#3a2d83',
+    text: '#f1efff', muted: '#b5aef0', accent: '#a78bfa', accent2: '#6366f1', onAccent: '#0d0828' },
+  { id: 'lava', name: 'Lava', group: 'Gradient', mode: 'dark', base: '#180503',
+    bg: 'linear-gradient(160deg, #180503 0%, #4a0f06 55%, #7a2a05 100%)', surface: '#240a06', surface2: '#33110a', border: '#6a2410',
+    text: '#fff3ec', muted: '#e5ab92', accent: '#ff6a2b', accent2: '#e11d48', onAccent: '#1d0802' },
+  { id: 'glacier', name: 'Glacier', group: 'Light', mode: 'light', base: '#eef4f8',
+    bg: 'linear-gradient(160deg, #eef4f8 0%, #dcecf5 100%)', surface: '#ffffff', surface2: '#e9f2f8', border: '#cfe1ec',
+    text: '#0c2233', muted: '#4f6b7e', accent: '#0891b2', accent2: '#0e7490', onAccent: '#ffffff' },
+  { id: 'sand', name: 'Sand', group: 'Light', mode: 'light', base: '#faf5ec',
+    bg: 'linear-gradient(160deg, #faf5ec 0%, #f3e8d3 100%)', surface: '#fffdf9', surface2: '#f6ecda', border: '#e8d9bb',
+    text: '#33281a', muted: '#7a6a50', accent: '#d97706', accent2: '#b45309', onAccent: '#ffffff' },
+  { id: 'candy', name: 'Candy', group: 'Light', mode: 'light', base: '#fff0f9',
+    bg: 'linear-gradient(160deg, #fff0f9 0%, #efe9ff 100%)', surface: '#ffffff', surface2: '#fbe9f6', border: '#f0cfe6',
+    text: '#3a0f33', muted: '#8a5a82', accent: '#d946ef', accent2: '#7c3aed', onAccent: '#ffffff' },
+  { id: 'mono', name: 'Mono Light', group: 'Light', mode: 'light', base: '#ffffff',
+    bg: '#ffffff', surface: '#fafafa', surface2: '#f1f1f1', border: '#e2e2e2',
+    text: '#0a0a0a', muted: '#6b6b6b', accent: '#111111', accent2: '#3f3f46', onAccent: '#ffffff' }
 ];
+
 
 const SHAPES = {
   sharp: { id: 'sharp', name: 'Sharp', card: '6px', inner: '4px', button: '6px' },
@@ -86,7 +118,28 @@ const FONTS = {
   rounded: { id: 'rounded', name: 'Rounded', stack: "ui-rounded, 'Nunito', 'Varela Round', system-ui, sans-serif" }
 };
 
-const DEFAULTS = { theme: 'default', color: null, brand_name: null, logo_url: null, footer: null, shape: 'round', font: 'modern' };
+const LAYOUTS = {
+  classic: { id: 'classic', name: 'Classic', hint: 'One column, QR first (best on phones)' },
+  split:   { id: 'split',   name: 'Split',   hint: 'Two columns on desktop: QR left, timer + UTR right' },
+  minimal: { id: 'minimal', name: 'Minimal', hint: 'Just the amount and the QR' }
+};
+const PATTERNS = {
+  none:     { id: 'none',     name: 'None' },
+  dots:     { id: 'dots',     name: 'Dots' },
+  grid:     { id: 'grid',     name: 'Grid' },
+  diagonal: { id: 'diagonal', name: 'Stripes' },
+  glow:     { id: 'glow',     name: 'Glow' }
+};
+const BUTTONS = {
+  gradient: { id: 'gradient', name: 'Gradient' },
+  solid:    { id: 'solid',    name: 'Solid' },
+  outline:  { id: 'outline',  name: 'Outline' },
+  glow:     { id: 'glow',     name: 'Glow' }
+};
+
+const DEFAULTS = { theme: 'default', color: null, brand_name: null, logo_url: null, footer: null, shape: 'round', font: 'modern',
+  layout: 'classic', pattern: 'none', button: 'gradient', title: null, success_msg: null, support: null };
+const LIMITS = { brand_name: 40, logo_url: 500, footer: 120, title: 40, success_msg: 80, support: 60 };
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 // ---------- color helpers ----------
@@ -114,6 +167,9 @@ function resolveBranding(m) {
   const theme = THEME_BY_ID[m.checkout_theme] || THEME_BY_ID[DEFAULTS.theme];
   const shape = SHAPES[m.checkout_shape] || SHAPES[DEFAULTS.shape];
   const font = FONTS[m.checkout_font] || FONTS[DEFAULTS.font];
+  const layout = LAYOUTS[m.checkout_layout] || LAYOUTS[DEFAULTS.layout];
+  const pattern = PATTERNS[m.checkout_pattern] || PATTERNS[DEFAULTS.pattern];
+  const button = BUTTONS[m.checkout_button] || BUTTONS[DEFAULTS.button];
 
   let accent = theme.accent, accent2 = theme.accent2, onAccent = theme.onAccent;
   const custom = m.checkout_color && HEX.test(m.checkout_color) ? m.checkout_color.toLowerCase() : null;
@@ -122,6 +178,7 @@ function resolveBranding(m) {
     accent2 = mix(custom, '#000000', 0.28);
     onAccent = contrast(custom, '#ffffff') >= contrast(custom, '#0a0a0a') ? '#ffffff' : '#0a0a0a';
   }
+  if (contrast(onAccent, accent) < 4.5) onAccent = contrast('#ffffff', accent) >= contrast('#0a0a0a', accent) ? '#ffffff' : '#0a0a0a';
   const sem = theme.mode === 'light' ? LIGHT_SEMANTIC : DARK_SEMANTIC;
 
   return {
@@ -134,6 +191,12 @@ function resolveBranding(m) {
     footer: m.checkout_footer || null,
     shape: shape.id,
     font: font.id,
+    layout: layout.id,
+    pattern: pattern.id,
+    button: button.id,
+    title: m.checkout_title || null,
+    success_msg: m.checkout_success_msg || null,
+    support: m.checkout_support || null,
     powered_by: 'Hamro Pay',
     vars: {
       '--hp-bg': theme.bg,
@@ -155,9 +218,36 @@ function resolveBranding(m) {
       '--hp-radius': shape.card,
       '--hp-radius-sm': shape.inner,
       '--hp-radius-btn': shape.button,
-      '--hp-font': font.stack
+      '--hp-font': font.stack,
+      ...patternVars(pattern.id, theme.mode, accent),
+      ...buttonVars(button.id, accent, accent2, onAccent)
     }
   };
+}
+
+// Background pattern drawn on top of the theme background (frontend: background-image: var(--hp-pattern); background-size: var(--hp-pattern-size))
+function patternVars(id, mode, accent) {
+  const ink = mode === 'light' ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.07)';
+  const map = {
+    none:     { img: 'none', size: 'auto' },
+    dots:     { img: `radial-gradient(${ink} 1.2px, transparent 1.2px)`, size: '22px 22px' },
+    grid:     { img: `linear-gradient(${ink} 1px, transparent 1px), linear-gradient(90deg, ${ink} 1px, transparent 1px)`, size: '32px 32px' },
+    diagonal: { img: `repeating-linear-gradient(45deg, ${ink} 0 2px, transparent 2px 14px)`, size: 'auto' },
+    glow:     { img: `radial-gradient(circle at 50% -10%, ${rgba(accent, 0.28)}, transparent 55%)`, size: 'auto' }
+  };
+  const p = map[id] || map.none;
+  return { '--hp-pattern': p.img, '--hp-pattern-size': p.size };
+}
+// Primary button look (frontend: background: var(--hp-btn-bg); color: var(--hp-btn-color); border: var(--hp-btn-border); box-shadow: var(--hp-btn-shadow))
+function buttonVars(id, accent, accent2, onAccent) {
+  const map = {
+    gradient: { bg: `linear-gradient(135deg, ${accent}, ${accent2})`, color: onAccent, border: '1px solid transparent', shadow: `0 8px 22px ${rgba(accent, 0.28)}` },
+    solid:    { bg: accent, color: onAccent, border: '1px solid transparent', shadow: 'none' },
+    outline:  { bg: 'transparent', color: accent, border: `1.5px solid ${accent}`, shadow: 'none' },
+    glow:     { bg: accent, color: onAccent, border: '1px solid transparent', shadow: `0 0 0 4px ${rgba(accent, 0.18)}, 0 10px 34px ${rgba(accent, 0.55)}` }
+  };
+  const b = map[id] || map.gradient;
+  return { '--hp-btn-bg': b.bg, '--hp-btn-color': b.color, '--hp-btn-border': b.border, '--hp-btn-shadow': b.shadow };
 }
 
 // Catalog (customize page ki gallery): har theme ka preview rang + group
@@ -169,10 +259,13 @@ function catalog() {
     })),
     shapes: Object.values(SHAPES).map(({ id, name }) => ({ id, name })),
     fonts: Object.values(FONTS).map(({ id, name, stack }) => ({ id, name, stack })),
+    layouts: Object.values(LAYOUTS).map(({ id, name, hint }) => ({ id, name, hint })),
+    patterns: Object.values(PATTERNS).map(({ id, name }) => ({ id, name })),
+    buttons: Object.values(BUTTONS).map(({ id, name }) => ({ id, name })),
     accent_presets: ['#ff2d55', '#f97316', '#fbbf24', '#84cc16', '#10b981', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#d946ef', '#ec4899', '#ef4444', '#64748b'],
-    limits: { brand_name: 40, logo_url: 500, footer: 120 },
+    limits: LIMITS,
     defaults: DEFAULTS
   };
 }
 
-module.exports = { THEMES, SHAPES, FONTS, DEFAULTS, HEX, isValidTheme, resolveBranding, catalog, contrast, luminance, mix };
+module.exports = { THEMES, SHAPES, FONTS, LAYOUTS, PATTERNS, BUTTONS, LIMITS, DEFAULTS, HEX, isValidTheme, resolveBranding, catalog, contrast, luminance, mix };
