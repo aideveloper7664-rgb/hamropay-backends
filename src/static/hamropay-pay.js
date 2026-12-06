@@ -61,7 +61,7 @@
     f.setAttribute('allow', 'clipboard-write; payment');
     f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
     f.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;background:#0b0508;opacity:0;transition:opacity .2s';
-    f.onload = function () { if (f.src && f.src !== 'about:blank') { f.style.opacity = '1'; spin.style.display = 'none'; } };
+    f.onload = function () { if (f.src && f.src !== 'about:blank') { f.style.opacity = '1'; spin.style.display = 'none'; bar.style.display = 'none'; } };   // checkout page has its own header + close; our bar is only for the loading moment
     wrap.appendChild(spin); wrap.appendChild(f);
     box.appendChild(bar); box.appendChild(wrap); root.appendChild(box);
     document.body.appendChild(root);
@@ -212,5 +212,5 @@
       });
   }
 
-  global.HamroPay = { setCallbacks: setCallbacks, createOrder: createOrder, version: '1.2.0' };
+  global.HamroPay = { setCallbacks: setCallbacks, createOrder: createOrder, version: '1.2.1' };
 })(window);
