@@ -40,13 +40,12 @@
   function openFrame() {
     var root = document.createElement('div');
     root.setAttribute('data-hamropay-frame', '1');
-    root.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(8,3,6,.78);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif';
-    var small = window.innerWidth <= 520;
+    root.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;background:#0b0508;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif';
+    // Fullscreen like a normal checkout page (no centred mobile-sized card)
     var box = document.createElement('div');
-    box.style.cssText = 'position:relative;display:flex;flex-direction:column;background:#0b0508;overflow:hidden;' +
-      (small ? 'width:100%;height:100%;' : 'width:440px;max-width:96vw;height:min(760px,94vh);border-radius:18px;box-shadow:0 30px 90px -20px #000;border:1px solid #3a1d35;');
+    box.style.cssText = 'position:relative;display:flex;flex-direction:column;background:#0b0508;overflow:hidden;width:100%;height:100%;';
     var bar = document.createElement('div');
-    bar.style.cssText = 'display:flex;align-items:center;gap:8px;padding:9px 12px;background:#150a14;border-bottom:1px solid #2a1527;color:#f6eef5;font-size:13px;font-weight:700;flex:none';
+    bar.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 12px;background:#150a14;border-bottom:1px solid #2a1527;color:#f6eef5;font-size:13px;font-weight:700;flex:none';
     bar.innerHTML = '<span style="flex:1">&#128274; Secure checkout &middot; Hamro Pay</span>';
     var x = document.createElement('button');
     x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.innerHTML = '&#10005;';
@@ -78,10 +77,27 @@
       document.removeEventListener('keydown', onKey);
     };
     api.setUrl = function (u) { f.src = u; };
+    // Result countdown bar ("Redirecting in 5 seconds...") shown over the bottom of the checkout
+    api.countdown = function (secs, onDone) {
+      var bar2 = document.createElement('div');
+      bar2.style.cssText = 'position:absolute;left:0;right:0;bottom:0;z-index:5;display:flex;align-items:center;gap:10px;padding:12px 14px;background:#150a14;border-top:1px solid #2a1527;color:#f6eef5;font-size:13px;font-weight:600';
+      var t = document.createElement('span'); t.style.flex = '1';
+      var ok = document.createElement('button'); ok.type = 'button'; ok.textContent = 'OK';
+      ok.style.cssText = 'padding:8px 22px;border-radius:9px;border:0;background:#ff2d2d;color:#fff;font-weight:700;cursor:pointer';
+      bar2.appendChild(t); bar2.appendChild(ok); box.appendChild(bar2);
+      var left = secs, done = false;
+      function end() { if (done) return; done = true; clearInterval(iv); onDone(); }
+      function paint() { t.textContent = 'Redirecting in ' + left + ' second' + (left === 1 ? '' : 's') + '...'; }
+      paint();
+      var iv = setInterval(function () { left--; if (left <= 0) end(); else paint(); }, 1000);
+      ok.onclick = end;
+      api.onUserClose = end;
+    };
+
     api.openTab = function () { try { return window.open(f.src, '_blank'); } catch (e) { return null; } };
     function onKey(e) { if (e.key === 'Escape') api.close(); }
     document.addEventListener('keydown', onKey);
-    x.onclick = function () { api.close(); };
+    x.onclick = function () { if (api.onUserClose) api.onUserClose(); else api.close(); };
     return api;
   }
 
@@ -92,6 +108,11 @@
     function finish(name, payload) {
       if (finished) return;
       finished = true;
+      if (popup && !popup.closed && typeof popup.countdown === 'function') {
+        // let the customer see the result screen, then close and tell the page (5 s, or OK)
+        popup.countdown(5, function () { try { popup.close(); } catch (e) {} fire(name, payload); });
+        return;
+      }
       try { if (popup && !popup.closed) popup.close(); } catch (e) {}
       fire(name, payload);
     }
@@ -191,5 +212,5 @@
       });
   }
 
-  global.HamroPay = { setCallbacks: setCallbacks, createOrder: createOrder, version: '1.1.0' };
+  global.HamroPay = { setCallbacks: setCallbacks, createOrder: createOrder, version: '1.2.0' };
 })(window);
