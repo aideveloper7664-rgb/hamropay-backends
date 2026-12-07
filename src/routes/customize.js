@@ -20,14 +20,15 @@ function settingsOf(m) {
     layout: T.LAYOUTS[m.checkout_layout] ? m.checkout_layout : T.DEFAULTS.layout,
     pattern: T.PATTERNS[m.checkout_pattern] ? m.checkout_pattern : T.DEFAULTS.pattern,
     button: T.BUTTONS[m.checkout_button] ? m.checkout_button : T.DEFAULTS.button,
+    template: T.isValidTemplate(m.checkout_template) ? m.checkout_template : T.DEFAULTS.template,
     title: m.checkout_title || null,
     success_msg: m.checkout_success_msg || null,
     support: m.checkout_support || null
   };
 }
 
-const MIGRATION_RE = /checkout_(layout|pattern|button|title|success_msg|support)/;
-const migrationNeeded = (res) => res.status(503).json({ success: false, code: 'MIGRATION_NEEDED', message: 'Run migrations/004_checkout_customization.sql in Supabase first.' });
+const MIGRATION_RE = /checkout_(layout|pattern|button|template|title|success_msg|support)/;
+const migrationNeeded = (res) => res.status(503).json({ success: false, code: 'MIGRATION_NEEDED', message: 'Run migrations/004_checkout_customization.sql and migrations/005_checkout_template.sql in Supabase first.' });
 
 // Public: saare themes (customize page ki gallery)
 router.get('/themes', (req, res) => {
@@ -41,7 +42,7 @@ router.get('/', authMiddleware, async (req, res) => {
     const { data: m, error } = await supabase.from('merchants').select('*').eq('id', req.merchant.id).maybeSingle();
     if (error || !m) return res.status(404).json({ success: false, message: 'Merchant not found' });
     const { plan } = await P.getMerchantPlan(req.merchant.id);
-    return res.json({ success: true, data: { settings: settingsOf(m), branding: T.resolveBranding(P.effectiveBrandingMerchant(m, plan)), access: { custom_pages: plan.custom_pages, qr_theme: plan.qr_theme, branding: plan.branding, plan: plan.name } } });
+    return res.json({ success: true, data: { settings: settingsOf(m), branding: T.resolveBranding(P.effectiveBrandingMerchant(m, plan)), access: { custom_pages: plan.custom_pages, qr_theme: plan.qr_theme, branding: plan.branding, templates: true, plan: plan.name } } });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -102,6 +103,12 @@ router.put('/', authMiddleware, async (req, res) => {
       if (!T.FONTS[b.font]) errors.push({ field: 'font', msg: 'Unknown font' });
       else patch.checkout_font = b.font;
     }
+    // TEMPLATE: har plan (FREE bhi) ke liye allowed. Koi PLAN_FEATURE check nahi.
+    if (b.template !== undefined) {
+      if (b.template === null || b.template === '') patch.checkout_template = T.DEFAULTS.template;
+      else if (typeof b.template !== 'string' || !T.isValidTemplate(b.template)) errors.push({ field: 'template', msg: 'Unknown template' });
+      else patch.checkout_template = b.template;
+    }
     for (const [k, map, col] of [['layout', T.LAYOUTS, 'checkout_layout'], ['pattern', T.PATTERNS, 'checkout_pattern'], ['button', T.BUTTONS, 'checkout_button']]) {
       if (b[k] === undefined) continue;
       if (!map[b[k]]) errors.push({ field: k, msg: `Unknown ${k}` });
@@ -145,6 +152,7 @@ router.post('/preview', authMiddleware, (req, res) => {
     checkout_layout: T.LAYOUTS[b.layout] ? b.layout : undefined,
     checkout_pattern: T.PATTERNS[b.pattern] ? b.pattern : undefined,
     checkout_button: T.BUTTONS[b.button] ? b.button : undefined,
+    checkout_template: T.isValidTemplate(b.template) ? b.template : undefined,
     checkout_title: typeof b.title === 'string' ? (cleanText(b.title, lim.title) || null) : null,
     checkout_success_msg: typeof b.success_msg === 'string' ? (cleanText(b.success_msg, lim.success_msg) || null) : null,
     checkout_support: typeof b.support === 'string' ? (cleanText(b.support, lim.support) || null) : null
@@ -158,7 +166,7 @@ router.post('/reset', authMiddleware, async (req, res) => {
     const { data: m, error } = await supabase.from('merchants').update({
       checkout_theme: T.DEFAULTS.theme, checkout_color: null, checkout_brand_name: null,
       checkout_logo_url: null, checkout_footer: null, checkout_shape: T.DEFAULTS.shape, checkout_font: T.DEFAULTS.font,
-      checkout_layout: T.DEFAULTS.layout, checkout_pattern: T.DEFAULTS.pattern, checkout_button: T.DEFAULTS.button,
+      checkout_layout: T.DEFAULTS.layout, checkout_pattern: T.DEFAULTS.pattern, checkout_button: T.DEFAULTS.button, checkout_template: T.DEFAULTS.template,
       checkout_title: null, checkout_success_msg: null, checkout_support: null
     }).eq('id', req.merchant.id).select('*').maybeSingle();
     if (error) { if (MIGRATION_RE.test(error.message || '')) return migrationNeeded(res); throw error; }

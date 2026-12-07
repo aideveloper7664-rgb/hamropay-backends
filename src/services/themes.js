@@ -137,8 +137,41 @@ const BUTTONS = {
   glow:     { id: 'glow',     name: 'Glow' }
 };
 
+
+// ---------- TEMPLATES (20 ready-made pay page designs) ----------
+// Har template ek poora alag pay-page design hai (apna layout + apni styling). Ye SAB PLANS ke liye FREE hain.
+// 'default' = purana Hamro pay page (jisme Theme section ke rang/shape/font lagte hain).
+// Koi template chunne par pay page us template ke design me khulta hai; success/cancel animation sab me wahi purani rehti hai.
+const TEMPLATE_LIST = [
+  ['vault-obsidian-gold',        '00', 'Vault',        'Obsidian Gold',   true ],
+  ['classic-card-midnight-violet','01', 'Classic Card', 'Midnight Violet', false],
+  ['bottom-sheet-neo-brutal',    '03', 'Bottom Sheet', 'Neo Brutal',      false],
+  ['bento-grid-editorial-ink',   '07', 'Bento Grid',   'Editorial Ink',   false],
+  ['hero-overlap-editorial-ink', '16', 'Hero Overlap', 'Editorial Ink',   false],
+  ['classic-card-neo-brutal',    '21', 'Classic Card', 'Neo Brutal',      false],
+  ['tabbed-steps-editorial-ink', '25', 'Tabbed Steps', 'Editorial Ink',   false],
+  ['hero-overlap-cyber-neon',    '26', 'Hero Overlap', 'Cyber Neon',      false],
+  ['classic-card-aurora-glass',  '31', 'Classic Card', 'Aurora Glass',    false],
+  ['tabbed-steps-cyber-neon',    '35', 'Tabbed Steps', 'Cyber Neon',      false],
+  ['wallet-card-neo-brutal',     '40', 'Wallet Card',  'Neo Brutal',      false],
+  ['bottom-sheet-editorial-ink', '43', 'Bottom Sheet', 'Editorial Ink',   false],
+  ['classic-card-editorial-ink', '61', 'Classic Card', 'Editorial Ink',   false],
+  ['bento-grid-neo-brutal',      '67', 'Bento Grid',   'Neo Brutal',      false],
+  ['hero-overlap-neo-brutal',    '76', 'Hero Overlap', 'Neo Brutal',      false],
+  ['wallet-card-editorial-ink',  '80', 'Wallet Card',  'Editorial Ink',   false],
+  ['tabbed-steps-neo-brutal',    '85', 'Tabbed Steps', 'Neo Brutal',      false],
+  ['orbit-ring-editorial-ink',   '89', 'Orbit Ring',   'Editorial Ink',   false],
+  ['wallet-card-cyber-neon',     '90', 'Wallet Card',  'Cyber Neon',      false],
+  ['hero-overlap-sunset-pop',    '96', 'Hero Overlap', 'Sunset Pop',      false]
+];
+const TEMPLATES = Object.fromEntries([
+  ['default', { id: 'default', no: null, name: 'Hamro Classic', layout: 'Default', style: 'Theme based', is_new: false, free: true }],
+  ...TEMPLATE_LIST.map(([id, no, layout, style, isNew]) => [id, { id, no, name: `${layout} · ${style}`, layout, style, is_new: isNew, free: true }])
+]);
+const isValidTemplate = (id) => Object.prototype.hasOwnProperty.call(TEMPLATES, id);
+
 const DEFAULTS = { theme: 'default', color: null, brand_name: null, logo_url: null, footer: null, shape: 'round', font: 'modern',
-  layout: 'classic', pattern: 'none', button: 'gradient', title: null, success_msg: null, support: null };
+  layout: 'classic', pattern: 'none', button: 'gradient', template: 'default', title: null, success_msg: null, support: null };
 const LIMITS = { brand_name: 40, logo_url: 500, footer: 120, title: 40, success_msg: 80, support: 60 };
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -170,6 +203,7 @@ function resolveBranding(m) {
   const layout = LAYOUTS[m.checkout_layout] || LAYOUTS[DEFAULTS.layout];
   const pattern = PATTERNS[m.checkout_pattern] || PATTERNS[DEFAULTS.pattern];
   const button = BUTTONS[m.checkout_button] || BUTTONS[DEFAULTS.button];
+  const template = TEMPLATES[m.checkout_template] || TEMPLATES[DEFAULTS.template];
 
   let accent = theme.accent, accent2 = theme.accent2, onAccent = theme.onAccent;
   const custom = m.checkout_color && HEX.test(m.checkout_color) ? m.checkout_color.toLowerCase() : null;
@@ -194,6 +228,10 @@ function resolveBranding(m) {
     layout: layout.id,
     pattern: pattern.id,
     button: button.id,
+    template: template.id,
+    template_name: template.name,
+    template_layout: template.layout,
+    template_style: template.style,
     title: m.checkout_title || null,
     success_msg: m.checkout_success_msg || null,
     support: m.checkout_support || null,
@@ -262,10 +300,11 @@ function catalog() {
     layouts: Object.values(LAYOUTS).map(({ id, name, hint }) => ({ id, name, hint })),
     patterns: Object.values(PATTERNS).map(({ id, name }) => ({ id, name })),
     buttons: Object.values(BUTTONS).map(({ id, name }) => ({ id, name })),
+    templates: Object.values(TEMPLATES).map(({ id, no, name, layout, style, is_new, free }) => ({ id, no, name, layout, style, is_new, free })),
     accent_presets: ['#ff2d55', '#f97316', '#fbbf24', '#84cc16', '#10b981', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#d946ef', '#ec4899', '#ef4444', '#64748b'],
     limits: LIMITS,
     defaults: DEFAULTS
   };
 }
 
-module.exports = { THEMES, SHAPES, FONTS, LAYOUTS, PATTERNS, BUTTONS, LIMITS, DEFAULTS, HEX, isValidTheme, resolveBranding, catalog, contrast, luminance, mix };
+module.exports = { TEMPLATES, isValidTemplate, THEMES, SHAPES, FONTS, LAYOUTS, PATTERNS, BUTTONS, LIMITS, DEFAULTS, HEX, isValidTheme, resolveBranding, catalog, contrast, luminance, mix };

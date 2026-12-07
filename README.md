@@ -20,6 +20,8 @@ optional: `PORT`, `MAINTENANCE_MODE`, `MAX_ORDER_AMOUNT`, `HAMRO_API_KEY`, `PAYT
 1. `migrations/001_plans_and_billing.sql` — plan overrides, billing orders, multi-month plans
 2. `migrations/002_optional_cleanup.sql` — optional (old Hamro Cash cleanup)
 3. `migrations/003_links_settings_store.sql` — link redirect/usage limit, `platform_settings`
+4. `migrations/004_checkout_customization.sql` — layout / pattern / button / title / success message / support
+5. `migrations/005_checkout_template.sql` — **20 pay page templates (free for every plan)**, column `merchants.checkout_template`
 
 Until a migration is run, the related feature answers `503 MIGRATION_NEEDED` (or falls back to defaults) instead of crashing.
 
