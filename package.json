@@ -21,6 +21,7 @@
   "homepage": "https://github.com/aideveloper7664-rgb/hamropay-backends#readme",
   "dependencies": {
     "@supabase/supabase-js": "^2.116.0",
+    "archiver": "^7.0.1",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "crypto-random-string": "^6.0.0",
@@ -32,6 +33,7 @@
     "jsonwebtoken": "^9.0.3",
     "mailparser": "^3.9.28",
     "nodemailer": "^10.0.10",
+    "pdfkit": "^0.17.2",
     "uuid": "^14.0.2"
   }
 }

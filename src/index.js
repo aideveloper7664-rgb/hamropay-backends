@@ -47,6 +47,7 @@ app.use('/api/billing', require('./routes/billing'));
 app.use('/api/store', require('./routes/store'));
 app.use('/api/promo', require('./routes/promo'));
 app.use('/api/customize', require('./routes/customize'));
+app.use('/api/backup', require('./routes/backup'));
 
 // Developer documentation + checkout widget (static files, src/static/)
 const STATIC_DIR = path.join(__dirname, 'static');
@@ -94,5 +95,6 @@ if (require.main === module) {
   const PORT = process.env.PORT || 3000;
   app.listen(PORT, () => {
     console.log(`HamroPay API running on port ${PORT}`);
+    require('./services/backup.service').startBackupJobs();   // nightly cleanup of never-paid checkouts
   });
 }

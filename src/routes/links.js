@@ -11,6 +11,7 @@ const {
 } = require('../services/checkout.service');
 const paytmService = require('../services/paytm.service');
 const P = require('../services/plans.service');
+const { utrUsed } = require('../services/utr');
 const { rateLimit, attemptLimiter } = require('../services/balance.service');
 
 // Public routes have no login, so they are limited per visitor IP.
@@ -603,11 +604,7 @@ router.post('/:linkId/verify', limitVerify, async (req, res) => {
     const expectedAmount = session ? Number(session.pay_amount) : Number(link.amount);
 
     // Check UTR already used
-    const { data: existingTxn } = await supabase
-      .from('transactions')
-      .select('id')
-      .eq('utr', utr)
-      .maybeSingle();
+    const existingTxn = await utrUsed(utr);
 
     if (existingTxn) {
       return res.status(400).json({ success: false, message: 'UTR already used' });

@@ -188,15 +188,18 @@ router.get('/stats', adminMiddleware, async (req, res) => {
       supabase.from('withdrawals').select('amount').eq('status', 'pending')
     ]);
 
-    const totalVolume = transactions.data?.reduce((sum, t) => sum + t.amount, 0) || 0;
-    const totalCommission = transactions.data?.reduce((sum, t) => sum + t.commission, 0) || 0;
+    // + totals of rows that merchants already backed up and deleted (daily_summaries; table may not exist yet)
+    const arch = await supabase.from('daily_summaries').select('txn_count, txn_amount, commission');
+    const archived = arch.error ? [] : (arch.data || []);
+    const totalVolume = (transactions.data?.reduce((sum, t) => sum + t.amount, 0) || 0) + archived.reduce((s, d) => s + Number(d.txn_amount || 0), 0);
+    const totalCommission = (transactions.data?.reduce((sum, t) => sum + t.commission, 0) || 0) + archived.reduce((s, d) => s + Number(d.commission || 0), 0);
     const pendingWithdrawals = withdrawals.data?.reduce((sum, w) => sum + w.amount, 0) || 0;
 
     return res.json({
       success: true,
       data: {
         total_merchants: merchants.count || 0,
-        total_transactions: transactions.data?.length || 0,
+        total_transactions: (transactions.data?.length || 0) + archived.reduce((s, d) => s + Number(d.txn_count || 0), 0),
         total_volume: totalVolume,
         total_commission: totalCommission,
         pending_withdrawals: pendingWithdrawals

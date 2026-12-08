@@ -10,6 +10,7 @@ const GMAIL_PROVIDERS = ['fampay', 'amazon'];   // Paytm Gmail se nahi, sirf MID
 const SESSION_MINUTES = 8;      // payment-link checkout kitni der valid rahe
 const MAX_PAISE_SLOTS = 50;     // ek merchant ke max itne parallel pending checkouts (x.00 ... x.49)
 const { round2, changeBalance } = require('./balance.service');
+const { utrUsed } = require('./utr');
 
 // ---- helpers ----
 function decryptAppPassword(encrypted) {
@@ -200,7 +201,7 @@ async function evaluatePaytmMid(s, cashier, link, merchant, done) {
   if (!paytmService.isPaid(r, s.session_id, Number(s.pay_amount))) return done('pending', { auto_detect: true });
 
   const reference = r.bankTxnId || r.txnId;
-  const { data: used } = await supabase.from('transactions').select('id').eq('utr', reference).maybeSingle();
+  const used = await utrUsed(reference);
   if (used) return done('pending', { auto_detect: true });   // ye UTR pehle hi kisi order me use ho chuka
 
   return claimAndSettle({ s, link, merchant, reference, messageId: null });
@@ -270,8 +271,7 @@ async function evaluateSession(s) {
   );
 
   for (const t of candidates) {
-    const { data: used } = await supabase.from('transactions').select('id').eq('utr', t.reference).maybeSingle();
-    if (used) continue;
+    if (await utrUsed(t.reference)) continue;
     return claimAndSettle({ s, link, merchant, reference: t.reference, messageId: t.message_id });
   }
 

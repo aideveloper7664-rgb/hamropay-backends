@@ -10,6 +10,7 @@ const DURATION_DAYS = 30;
 
 const DEFAULT_PLANS = {
   FREE: {
+    backup_days: 3,
     store_products: 5, name: 'FREE',
     store_orders_per_month: 20, store_custom: false, price: 0, rank: 0,
     links_per_month: 50, link_expiry_days: 3, max_amount: 150, commission: 5,
@@ -18,6 +19,7 @@ const DEFAULT_PLANS = {
     custom_pages: false, qr_theme: false, branding: false, multiple_pages: false
   },
   BASIC: {
+    backup_days: 7,
     store_products: 25, name: 'BASIC',
     store_orders_per_month: 100, store_custom: true, price: 49, rank: 1,
     links_per_month: 250, link_expiry_days: 10, max_amount: 200, commission: 3.5,
@@ -26,6 +28,7 @@ const DEFAULT_PLANS = {
     custom_pages: false, qr_theme: false, branding: false, multiple_pages: false
   },
   STARTER: {
+    backup_days: 15,
     store_products: 100, name: 'STARTER',
     store_orders_per_month: 500, store_custom: true, price: 99, rank: 2,
     links_per_month: 1000, link_expiry_days: 30, max_amount: 500, commission: 3,
@@ -34,6 +37,7 @@ const DEFAULT_PLANS = {
     custom_pages: false, qr_theme: false, branding: false, multiple_pages: false
   },
   GROWTH: {
+    backup_days: 30,
     store_products: 300, name: 'GROWTH',
     store_orders_per_month: 2000, store_custom: true, price: 199, rank: 3,
     links_per_month: 3000, link_expiry_days: 45, max_amount: 1000, commission: 2.5,
@@ -42,6 +46,7 @@ const DEFAULT_PLANS = {
     custom_pages: false, qr_theme: false, branding: false, multiple_pages: false
   },
   BUSINESS: {
+    backup_days: 60,
     store_products: 1000, name: 'BUSINESS',
     store_orders_per_month: 10000, store_custom: true, price: 499, rank: 4,
     links_per_month: 10000, link_expiry_days: 90, max_amount: 5000, commission: 2,
@@ -50,6 +55,7 @@ const DEFAULT_PLANS = {
     custom_pages: true, qr_theme: true, branding: false, multiple_pages: false
   },
   ADVANCE: {
+    backup_days: 90,
     store_products: null, name: 'ADVANCE',
     store_orders_per_month: null, store_custom: true, price: 699, rank: 5,
     links_per_month: null, link_expiry_days: null, max_amount: 10000, commission: 1,
@@ -58,6 +64,7 @@ const DEFAULT_PLANS = {
     custom_pages: true, qr_theme: true, branding: true, multiple_pages: true
   },
   ELITE: {
+    backup_days: 180,
     store_products: null, name: 'ELITE',
     store_orders_per_month: null, store_custom: true, price: 999, rank: 6,
     links_per_month: null, link_expiry_days: null, max_amount: null, commission: 0,
@@ -107,7 +114,7 @@ function priceFor(plan, months = 1) {
 }
 
 // ---------- admin-editable plans (overrides on top of DEFAULT_PLANS) ----------
-const INT_OR_NULL = ['links_per_month', 'link_expiry_days', 'webhooks', 'store_products', 'store_orders_per_month'];
+const INT_OR_NULL = ['links_per_month', 'link_expiry_days', 'webhooks', 'store_products', 'store_orders_per_month', 'backup_days'];
 const BOOLS = ['api_orders', 'api_docs', 'advanced_api', 'custom_pages', 'qr_theme', 'branding', 'multiple_pages', 'store_custom'];
 
 // Checks an admin's partial plan edit. Returns { ok:true, data } (only known, valid keys) or { ok:false, message }.

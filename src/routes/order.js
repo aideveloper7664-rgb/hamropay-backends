@@ -120,11 +120,7 @@ router.post('/verify', authMiddleware, rateLimit({ windowMs: 60000, max: 20 }), 
     }
 
     // Check UTR already used
-    const { data: existingTxn } = await supabase
-      .from('transactions')
-      .select('id')
-      .eq('utr', utr)
-      .single();
+    const existingTxn = await require('../services/utr').utrUsed(utr);
 
     if (existingTxn) {
       return res.status(400).json({ success: false, message: 'UTR already used' });
