@@ -9,6 +9,7 @@ const { authMiddleware } = require('../middleware/auth');
 const P = require('../services/plans.service');
 const { MAX_PAISE_SLOTS, round2, getActiveCashier, evaluateSession } = require('../services/checkout.service');
 const { rateLimit } = require('../services/balance.service');
+const BK = require('../services/backup.service');
 
 const frontendUrl = () => process.env.FRONTEND_URL || 'https://hamro-pay-kilj.vercel.app';
 const ORDER_MINUTES = 15;
@@ -371,6 +372,7 @@ router.post('/public/:slug/checkout', limitStoreCheckout, async (req, res) => {
 
     const m = (await supabase.from('merchants').select('*').eq('id', store.merchant_id).maybeSingle()).data;
     if (!m || m.is_active === false) return bad(res, 'Store is not available', 404);
+    if (await BK.isBlocked(m.id)) return bad(res, 'This store cannot take new orders right now. Please contact the seller.', 403, { code: 'MERCHANT_UNAVAILABLE' });
     const { plan } = await P.getMerchantPlan(m.id);
     if (plan.store_orders_per_month !== null && (await storeOrdersThisMonth(m.id)) >= plan.store_orders_per_month) {
       return bad(res, 'This store cannot take new orders right now. Please contact the seller.', 403, { code: 'STORE_ORDER_LIMIT' });

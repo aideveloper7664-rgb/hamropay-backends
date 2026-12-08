@@ -403,4 +403,7 @@ router.post('/admin/login', async (req, res) => {
   }
 });
 
+// shared with other routes that need an email OTP (Data Backup delete confirmation)
+router.issueOtp = issueOtp;
+router.consumeOtp = consumeOtp;
 module.exports = router;

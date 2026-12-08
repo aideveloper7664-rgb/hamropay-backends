@@ -11,6 +11,7 @@ const {
 } = require('../services/checkout.service');
 const paytmService = require('../services/paytm.service');
 const P = require('../services/plans.service');
+const BK = require('../services/backup.service');
 const { utrUsed } = require('../services/utr');
 const { rateLimit, attemptLimiter } = require('../services/balance.service');
 
@@ -421,6 +422,10 @@ router.post('/:linkId/session', limitSession, async (req, res) => {
       if (old && old.status === 'pending' && new Date(old.expires_at) > new Date()) {
         return res.json({ success: true, data: toPayload(old) });
       }
+    }
+
+    if (await BK.isBlocked(link.merchant_id)) {
+      return res.status(403).json({ success: false, code: 'MERCHANT_UNAVAILABLE', message: 'This merchant cannot accept new payments right now. Please contact the merchant.' });
     }
 
     if (!allowNewSession(link.link_id)) {

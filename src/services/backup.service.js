@@ -436,12 +436,119 @@ async function withLock(id, fn) {
   try { return await fn(); } finally { unlock(id); }
 }
 
+
+// ---------- Phase 2: retention state, warnings, blocking, storage estimate ----------
+const P = require('./plans.service');
+const { sendMail, MailError, esc } = require('./mail.service');
+const DAYMS = 24 * HOUR;
+const WARN_DAYS = 3;          // warnings at 3 days and 1 day before the limit
+const GRACE_DAYS = 3;         // after the limit: 3 more days, then NEW orders are blocked
+const LAPSE_DAYS = 7;         // plan expired: retention shrinks to FREE, so give this many days from the expiry date
+const EST_BYTES = { payments: 700, transactions: 350, orders: 350, store_orders: 1000 };   // rough row sizes for the meter
+
+// Oldest row that counts as "real" data. Unpaid checkouts are left out: they are cleaned automatically after 7 days.
+async function oldestData(merchantId) {
+  const probes = [
+    supabase.from('transactions').select('created_at').eq('merchant_id', merchantId),
+    supabase.from('orders').select('created_at').eq('merchant_id', merchantId),
+    supabase.from('checkout_sessions').select('created_at').eq('merchant_id', merchantId).eq('status', 'paid'),
+    supabase.from('store_orders').select('created_at').eq('merchant_id', merchantId).eq('status', 'paid')
+  ];
+  let oldest = null;
+  for (const q of probes) {
+    const { data } = await q.order('created_at', { ascending: true }).limit(1);
+    const c = data && data[0] && data[0].created_at;
+    if (c && (!oldest || c < oldest)) oldest = c;
+  }
+  return oldest;
+}
+
+const stateCache = new Map();   // merchantId -> { t, v }
+const invalidateState = (merchantId) => stateCache.delete(merchantId);
+
+// phase: ok | warn (<=3 days left) | due (limit passed, grace running) | blocked (grace over: new orders blocked)
+async function backupState(merchantId, { fresh = false } = {}) {
+  const hit = stateCache.get(merchantId);
+  if (!fresh && hit && Date.now() - hit.t < 5 * 60 * 1000) return hit.v;
+  const { plan, expired, row } = await P.getMerchantPlan(merchantId);
+  const retention = plan.backup_days == null ? null : plan.backup_days;
+  const v = { plan: plan.name, retention_days: retention, oldest: null, days_left: null, phase: 'ok', grace_days: GRACE_DAYS, blocks_in_days: null };
+  if (retention != null) {
+    v.oldest = await oldestData(merchantId);
+    if (v.oldest) {
+      let deadline = new Date(v.oldest).getTime() + retention * DAYMS;
+      if (expired && row && row.expires_at) deadline = Math.max(deadline, new Date(row.expires_at).getTime() + LAPSE_DAYS * DAYMS);
+      const daysLeft = (deadline - Date.now()) / DAYMS;
+      v.days_left = Math.round(daysLeft * 10) / 10;
+      v.phase = daysLeft > WARN_DAYS ? 'ok' : daysLeft > 0 ? 'warn' : daysLeft > -GRACE_DAYS ? 'due' : 'blocked';
+      v.blocks_in_days = Math.max(Math.round((daysLeft + GRACE_DAYS) * 10) / 10, 0);
+    }
+  }
+  stateCache.set(merchantId, { t: Date.now(), v });
+  if (stateCache.size > 5000) stateCache.clear();
+  return v;
+}
+
+// Used by order-creation routes. Fails open: a backup-check problem must never stop a payment.
+async function isBlocked(merchantId) {
+  try { return (await backupState(merchantId)).phase === 'blocked'; } catch (e) { return false; }
+}
+const BLOCKED_BODY = { success: false, code: 'BACKUP_REQUIRED', message: 'Your data backup is overdue. Open Data Backup, download your backup and clear it to accept new orders again.' };
+
+const estBytes = (rows) => Object.entries(rows).reduce((a, [k, r]) => a + (EST_BYTES[k] || 500) * (r.count || 0), 0);
+
+function noticeEmail(kind, st, name) {
+  const when = kind === 'warn3' ? 'in about 3 days' : kind === 'warn1' ? 'tomorrow' : kind === 'due' ? 'now' : 'already';
+  const head = kind === 'blocked' ? 'New orders are paused' : kind === 'due' ? 'Backup time limit reached' : 'Backup reminder';
+  const body = kind === 'blocked'
+    ? 'Your data was not backed up in time, so new orders are paused. Payments that are already in progress are not affected. Download your backup and clear it to start accepting new orders again.'
+    : kind === 'due'
+      ? `Your ${st.plan} plan keeps ${st.retention_days} days of data and that limit is over. Please download a backup and clear it within ${GRACE_DAYS} days, otherwise new orders will be paused.`
+      : `Your ${st.plan} plan keeps ${st.retention_days} days of data. The limit is reached ${when}. Download a backup and clear it any time before that.`;
+  const fe = String(process.env.FRONTEND_URL || '').replace(/\/+$/, '');
+  const html = `<div style="font-family:Arial,sans-serif;max-width:460px;margin:0 auto;padding:24px;color:#111827"><h2 style="margin:0 0 10px">${esc(head)}</h2><p style="font-size:14px;line-height:1.6;color:#374151">Hi ${esc(name || 'there')},<br>${esc(body)}</p>${fe ? `<p><a href="${esc(fe)}" style="display:inline-block;background:#e11d48;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:700">Open HamroPay</a></p>` : ''}<p style="font-size:12px;color:#9ca3af">Sidebar > Data Backup</p></div>`;
+  return { subject: `HamroPay: ${head}`, html, text: `${head}\n\n${body}` };
+}
+
+// Runs from the 6-hour job. Each warning is sent once per backup cycle (backup_notices has a unique key).
+async function runNotices() {
+  const out = { checked: 0, sent: 0 };
+  for (let offset = 0; offset < 100000; offset += 500) {
+    const { data, error } = await supabase.from('merchants').select('id,name,email,is_active').order('id', { ascending: true }).range(offset, offset + 499);
+    if (error || !data || !data.length) break;
+    for (const m of data) {
+      if (m.is_active === false) continue;
+      try {
+        const st = await backupState(m.id, { fresh: true });
+        out.checked += 1;
+        if (st.phase === 'ok' || !st.oldest) continue;
+        const kind = st.phase === 'warn' ? (st.days_left <= 1 ? 'warn1' : 'warn3') : st.phase;
+        const key = String(st.oldest).slice(0, 10);
+        const seen = await supabase.from('backup_notices').select('id').eq('merchant_id', m.id).eq('kind', kind).eq('key', key).maybeSingle();
+        if (seen.error && isMissing(seen.error)) return out;
+        if (seen.data) continue;
+        const ins = await supabase.from('backup_notices').insert([{ merchant_id: m.id, kind, key: String(st.oldest).slice(0, 10) }]);
+        if (ins.error) { if (isMissing(ins.error)) return out; continue; }   // 23505 = already sent
+        if (m.email) {
+          try { await sendMail({ to: m.email, ...noticeEmail(kind, st, m.name) }); out.sent += 1; }
+          catch (e) {
+            await supabase.from('backup_notices').delete().eq('merchant_id', m.id).eq('kind', kind).eq('key', String(st.oldest).slice(0, 10));   // retry next run
+            if (!(e instanceof MailError)) console.error('[backup] notice mail failed:', e && e.message);
+          }
+        }
+      } catch (e) { console.error('[backup] notice error:', e && e.message); }
+    }
+    if (data.length < 500) break;
+  }
+  return out;
+}
+
 let jobTimer = null;
 function startBackupJobs(everyMs = 6 * HOUR) {
   if (jobTimer) return;
-  const run = () => cleanupJunk().catch((e) => console.error('[backup] job error:', e && e.message));
+  const run = () => cleanupJunk().then(() => runNotices()).catch((e) => console.error('[backup] job error:', e && e.message));
   setTimeout(run, 2 * 60 * 1000).unref();
   jobTimer = setInterval(run, everyMs); jobTimer.unref();
 }
 
-module.exports = { DATASETS, JUNK_DAYS, createSnapshot, buildZip, deleteSnapshotRows, cleanupJunk, startBackupJobs, countOf, isMissing, tryLock, unlock, withLock, fmtDT };
+module.exports = { backupState, invalidateState, isBlocked, BLOCKED_BODY, estBytes, runNotices, WARN_DAYS, GRACE_DAYS, DATASETS, JUNK_DAYS, createSnapshot, buildZip, deleteSnapshotRows, cleanupJunk, startBackupJobs, countOf, isMissing, tryLock, unlock, withLock, fmtDT };

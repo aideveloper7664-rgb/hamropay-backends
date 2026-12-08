@@ -6,6 +6,7 @@ const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const { resolveBranding } = require('../services/themes');
 const P = require('../services/plans.service');
+const BK = require('../services/backup.service');
 const { rateLimit } = require('../services/balance.service');
 const ipKey = (req) => req.ip || 'x';
 const limitPublicOrder = rateLimit({ name: 'dev-public-order', windowMs: 60000, max: 120, key: ipKey });
@@ -149,6 +150,8 @@ router.post('/create-order', devAuth, limitCreateOrder, async (req, res) => {
       if (process.env.MAINTENANCE_MODE === 'true') {
         return res.status(503).json({ success: false, message: 'Payment system is under maintenance.' });
       }
+
+      if (await BK.isBlocked(m.id)) return res.status(403).json(BK.BLOCKED_BODY);   // backup overdue: no NEW orders
 
       const cashier = await getActiveCashier(m.id);
       if (!cashier) {

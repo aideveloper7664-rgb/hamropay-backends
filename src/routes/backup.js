@@ -6,6 +6,9 @@ const { authMiddleware } = require('../middleware/auth');
 const { rateLimit } = require('../services/balance.service');
 const P = require('../services/plans.service');
 const B = require('../services/backup.service');
+const auth = require('./auth');   // email OTP helpers
+
+const maskEmail = (e) => String(e || '').replace(/^(.).*(@.*)$/, (m, a, b) => a + '***' + b);
 
 const DAY = 864e5;
 const limitHeavy = rateLimit({ name: 'backup-heavy', windowMs: 60 * 60 * 1000, max: 20 });
@@ -30,16 +33,26 @@ router.get('/status', authMiddleware, async (req, res) => {
       rows[ds.key] = { label: ds.title, count: n, oldest: first };
       if (first && (!oldest || first < oldest)) oldest = first;
     }
+    const st = await B.backupState(req.merchant.id, { fresh: true });
     const ageDays = oldest ? Math.floor((Date.now() - new Date(oldest).getTime()) / DAY) : 0;
-    const due = retention != null && oldest != null && ageDays >= retention;
+    const due = st.phase === 'due' || st.phase === 'blocked';
     const snaps = await supabase.from('backup_snapshots').select('*').eq('merchant_id', req.merchant.id).order('created_at', { ascending: false }).limit(5);
     if (snaps.error) return fail(res, snaps.error);
     return res.json({ success: true, data: {
       plan: plan.name, retention_days: retention, rows, total_rows: Object.values(rows).reduce((a, r) => a + r.count, 0),
-      oldest, age_days: ageDays, due, days_left: retention == null || oldest == null ? null : Math.max(retention - ageDays, 0),
+      oldest, age_days: ageDays, due, phase: st.phase, days_left: st.days_left == null ? null : Math.max(Math.ceil(st.days_left), 0),
+      grace_days: st.grace_days, blocks_in_days: st.blocks_in_days, est_bytes: B.estBytes(rows),
       junk_cleanup_days: B.JUNK_DAYS, snapshots: (snaps.data || []).map(snapView)
     } });
   } catch (e) { return fail(res, e); }
+});
+
+// Light check for the app-wide banner (cached a few minutes)
+router.get('/alert', authMiddleware, async (req, res) => {
+  try {
+    const st = await B.backupState(req.merchant.id);
+    return res.json({ success: true, data: { phase: st.phase, days_left: st.days_left, retention_days: st.retention_days, grace_days: st.grace_days, blocks_in_days: st.blocks_in_days, plan: st.plan } });
+  } catch (e) { return res.json({ success: true, data: { phase: 'ok' } }); }   // a banner must never break the app
 });
 
 // Step 1: freeze "what is in this backup" (cutoff time + counts)
@@ -88,7 +101,22 @@ router.post('/snapshots/:id/download', authMiddleware, limitHeavy, async (req, r
   }
 });
 
-// Step 3: delete exactly what the downloaded snapshot contained. Needs { confirm: true }.
+// Step 3a: email a 6-digit code to the REGISTERED email (needed to delete)
+router.post('/snapshots/:id/clear-code', authMiddleware, async (req, res) => {
+  try {
+    const snap = await loadSnapshot(req);
+    if (!snap) return res.status(404).json({ success: false, message: 'Backup not found' });
+    if (!snap.downloaded_at) return res.status(409).json({ success: false, code: 'NOT_DOWNLOADED', message: 'Download the backup first.' });
+    if (snap.status !== 'ready') return res.status(409).json({ success: false, message: 'This backup is already cleared or being cleared.' });
+    const email = String(req.merchant.email || '').trim().toLowerCase();
+    if (!email) return res.status(400).json({ success: false, message: 'No registered email on this account.' });
+    const ok = await auth.issueOtp(req, res, email, 'backup_clear', { snapshot_id: snap.id });
+    if (!ok) return;   // issueOtp already answered (rate limit / mail error)
+    return res.json({ success: true, message: 'Verification code sent to your registered email', data: { email: maskEmail(email), expires_in: 600, resend_after: 60 } });
+  } catch (e) { return fail(res, e); }
+});
+
+// Step 3b: delete exactly what the downloaded snapshot contained. Needs { confirm: true }.
 router.post('/snapshots/:id/clear', authMiddleware, limitHeavy, async (req, res) => {
   let locked = false;
   try {
@@ -97,6 +125,11 @@ router.post('/snapshots/:id/clear', authMiddleware, limitHeavy, async (req, res)
     if (!snap) return res.status(404).json({ success: false, message: 'Backup not found' });
     if (!snap.downloaded_at) return res.status(409).json({ success: false, code: 'NOT_DOWNLOADED', message: 'Download the backup first. Data can only be cleared after the ZIP was downloaded.' });
     if (snap.status === 'cleared') return res.status(409).json({ success: false, message: 'Already cleared.' });
+    const email = String(req.merchant.email || '').trim().toLowerCase();
+    if (!/^\d{6}$/.test(String((req.body || {}).code || ''))) return res.status(400).json({ success: false, code: 'OTP_REQUIRED', message: 'Enter the 6-digit code we emailed you.' });
+    const chk = await auth.consumeOtp(req, res, email, String(req.body.code), 'backup_clear');
+    if (chk.done) return;   // wrong / expired code: response already sent
+    if (!chk.otp.payload || chk.otp.payload.snapshot_id !== snap.id) return res.status(400).json({ success: false, code: 'OTP_INVALID', message: 'This code was issued for a different backup. Request a new code.' });
     if (!B.tryLock(req.merchant.id)) return res.status(409).json({ success: false, message: 'Another backup is running. Please wait a moment.' });
     locked = true;
 
@@ -107,6 +140,7 @@ router.post('/snapshots/:id/clear', authMiddleware, limitHeavy, async (req, res)
     try {
       const deleted = await B.deleteSnapshotRows(req.merchant.id, new Date(snap.cutoff).toISOString());
       await supabase.from('backup_snapshots').update({ status: 'cleared', cleared_at: new Date().toISOString(), cleared_counts: deleted }).eq('id', snap.id);
+      B.invalidateState(req.merchant.id);
       return res.json({ success: true, data: { deleted } });
     } catch (e) {
       await supabase.from('backup_snapshots').update({ status: 'ready' }).eq('id', snap.id);   // safe to try again

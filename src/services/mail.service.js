@@ -50,11 +50,12 @@ async function sendMail({ to, subject, html, text }) {
 function otpEmail(code, { isNew, purpose, minutes }) {
   purpose = purpose || (isNew ? 'signup' : 'login');
   const BRAND = '#4f46e5';
-  const heading = { signup: 'Verify your email', login: 'Your login code', reset: 'Reset your password' }[purpose] || 'Your verification code';
+  const heading = { signup: 'Verify your email', login: 'Your login code', reset: 'Reset your password', backup_clear: 'Confirm data deletion' }[purpose] || 'Your verification code';
   const intro = {
     signup: 'Welcome to HamroPay! Enter this code to finish creating your account.',
     login: 'Use this code to log in to your HamroPay account.',
-    reset: 'Use this code to set a new password for your HamroPay account.'
+    reset: 'Use this code to set a new password for your HamroPay account.',
+    backup_clear: 'Use this code to confirm deleting your backed-up data from HamroPay. This cannot be undone.'
   }[purpose] || 'Use this code to continue.';
   const digits = String(code).split('').map((d) =>
     `<td style="padding:0 3px"><div style="width:42px;height:54px;line-height:54px;text-align:center;font-size:28px;font-weight:700;font-family:'Courier New',monospace;color:#111827;background:#f3f4f6;border:1px solid #e5e7eb;border-radius:10px">${esc(d)}</div></td>`
@@ -86,7 +87,7 @@ function otpEmail(code, { isNew, purpose, minutes }) {
 </td></tr>
 </table></td></tr></table></body></html>`;
   const text = `${heading}\n\n${intro}\n\nYour code: ${code}\nThis code expires in ${minutes} minutes. Never share it with anyone.\n\nIf you did not request this, ignore this email.`;
-  return { subject: purpose === 'signup' ? `${code} is your HamroPay verification code` : purpose === 'reset' ? `${code} is your HamroPay password reset code` : `${code} is your HamroPay login code`, html, text };
+  return { subject: purpose === 'signup' ? `${code} is your HamroPay verification code` : purpose === 'reset' ? `${code} is your HamroPay password reset code` : purpose === 'backup_clear' ? `${code} confirms deleting your HamroPay data` : `${code} is your HamroPay login code`, html, text };
 }
 
-module.exports = { sendMail, otpEmail, MailError, provider };
+module.exports = { sendMail, otpEmail, MailError, provider, esc };
