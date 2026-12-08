@@ -583,15 +583,29 @@ router.delete('/webhooks', authMiddleware, async (req, res) => {
 // Get API orders (saare statuses: pending / success / failed)
 router.get('/orders', authMiddleware, portalGuard, async (req, res) => {
   try {
-    const { data, error } = await supabase
-      .from('checkout_sessions')
-      .select('*')
-      .eq('merchant_id', req.merchant.id)
-      .eq('kind', 'api')
-      .order('created_at', { ascending: false })
-      .limit(50);
-
+    // ?limit=1..200 (default 50). The list is only the latest rows: the REAL totals come from `stats` (exact counts),
+    // so the dashboard number keeps growing past 50 orders.
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+    const count = (extra) => {
+      let q = supabase.from('checkout_sessions').select('id', { count: 'exact', head: true }).eq('merchant_id', req.merchant.id).eq('kind', 'api');
+      if (extra) q = extra(q);
+      return q;
+    };
+    const [listRes, totalRes, paidRes, pendRes] = await Promise.all([
+      supabase.from('checkout_sessions').select('*').eq('merchant_id', req.merchant.id).eq('kind', 'api').order('created_at', { ascending: false }).limit(limit),
+      count(),
+      count((q) => q.eq('status', 'paid')),
+      count((q) => q.eq('status', 'pending').gt('expires_at', new Date().toISOString()))
+    ]);
+    const { data } = listRes;
+    const error = listRes.error;
     if (error) throw error;
+    const stats = {
+      total: totalRes.count ?? (data || []).length,
+      success: paidRes.count ?? 0,
+      pending: pendRes.count ?? 0
+    };
+    stats.failed = Math.max(stats.total - stats.success - stats.pending, 0);
 
     const now = Date.now();
     const orders = (data || []).map((s) => {
@@ -611,7 +625,7 @@ router.get('/orders', authMiddleware, portalGuard, async (req, res) => {
       };
     });
 
-    return res.json({ success: true, data: orders });
+    return res.json({ success: true, data: orders, stats });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

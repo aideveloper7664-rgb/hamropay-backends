@@ -86,3 +86,21 @@ test('rate limiter and UTR attempt limiter', async () => {
   for (let i = 0; i < 3; i++) mw({}, res(), () => codes.push(200));
   assert.deepStrictEqual(codes, [200, 200, 429]);
 });
+
+test('GET /api/developer/orders: stats.total is the real count (not capped at 50 rows)', async () => {
+  const { boot, seed } = require('./helpers');
+  const T2 = await boot(); seed(T2.fake);
+  const now = Date.now();
+  T2.fake.tables.checkout_sessions = Array.from({ length: 60 }, (_, i) => ({
+    id: 'r' + i, session_id: 'HPX' + i, merchant_id: 'm1', kind: 'api', base_amount: 10, pay_amount: 10,
+    status: i < 20 ? 'paid' : 'pending', expires_at: new Date(now + 600000).toISOString(), created_at: new Date(now - i * 1000).toISOString(), is_test: false
+  }));
+  const r = await T2.call('GET', '/api/developer/orders', null, T2.M);
+  assert.strictEqual(r.s, 200, JSON.stringify(r.j));
+  assert.strictEqual(r.j.stats.total, 60);
+  assert.strictEqual(r.j.stats.success, 20);
+  assert.strictEqual(r.j.stats.pending, 40);
+  const r2 = await T2.call('GET', '/api/developer/orders?limit=200', null, T2.M);
+  assert.strictEqual(r2.j.data.length, 60);
+  T2.server.close();
+});

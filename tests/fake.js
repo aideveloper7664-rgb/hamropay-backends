@@ -7,7 +7,7 @@ function builder(name) {
     await delay();
     const t = (tables[name] = tables[name] || []);
     const match = (r) => q.filters.every(([k, v, kind]) => (kind === 'gte' ? String(r[k]) >= String(v) : String(r[k]) === String(v)));
-    if (q.op === 'select') { const d = t.filter(match).map((r) => ({ ...r })); return { data: q.single ? d[0] || null : d, error: null }; }
+    if (q.op === 'select') { const d = t.filter(match).map((r) => ({ ...r })); return { data: q.single ? d[0] || null : d, count: d.length, error: null }; }
     if (q.op === 'update') { const hit = t.filter(match); hit.forEach((r) => Object.assign(r, q.patch)); return { data: q.single ? (hit[0] ? { ...hit[0] } : null) : hit.map((r) => ({ ...r })), error: null }; }
     if (q.op === 'upsert') {
       const out = q.rows.map((row) => { const k = q.conflict || 'id'; const ex = t.find((r) => r[k] === row[k]); if (ex) { Object.assign(ex, row); return { ...ex }; } const n = { ...row }; t.push(n); return { ...n }; });
@@ -17,7 +17,7 @@ function builder(name) {
     if (q.op === 'delete') { tables[name] = t.filter((r) => !match(r)); return { data: null, error: null }; }
   };
   const api = {
-    select() { return api; }, eq(k, v) { q.filters.push([k, v]); return api; }, gte(k, v) { q.filters.push([k, v, 'gte']); return api; },
+    select(c, o) { if (o && o.count) q.count = true; return api; }, eq(k, v) { q.filters.push([k, v]); return api; }, gte(k, v) { q.filters.push([k, v, 'gte']); return api; },
     in() { return api; }, neq() { return api; }, lt() { return api; }, lte() { return api; }, gt() { return api; }, is() { return api; },
     update(p) { q.op = 'update'; q.patch = p; return api; }, insert(r) { q.op = 'insert'; q.rows = Array.isArray(r) ? r : [r]; return api; },
     upsert(r, o) { q.op = 'upsert'; q.rows = Array.isArray(r) ? r : [r]; q.conflict = o && o.onConflict; return api; },
