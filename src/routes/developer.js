@@ -7,14 +7,16 @@ const { authMiddleware } = require('../middleware/auth');
 const { resolveBranding } = require('../services/themes');
 const P = require('../services/plans.service');
 const BK = require('../services/backup.service');
-const { rateLimit } = require('../services/balance.service');
+const { rateLimit, attemptLimiter } = require('../services/balance.service');
 const ipKey = (req) => req.ip || 'x';
 const limitPublicOrder = rateLimit({ name: 'dev-public-order', windowMs: 60000, max: 120, key: ipKey });
 const limitPublicStatus = rateLimit({ name: 'dev-public-status', windowMs: 60000, max: 90, key: ipKey });
 const limitPublicCancel = rateLimit({ name: 'dev-public-cancel', windowMs: 60000, max: 30, key: ipKey });
+const limitPublicVerify = rateLimit({ name: 'dev-public-verify', windowMs: 60000, max: 12, key: ipKey });
+const wrongUtr = attemptLimiter({ max: 8, windowMs: 15 * 60 * 1000 });   // guessing UTRs for one order
 const limitTestAction = rateLimit({ name: 'dev-test-action', windowMs: 60000, max: 30, key: ipKey });
 const limitCreateOrder = rateLimit({ name: 'dev-create-order', windowMs: 60000, max: 120, key: (req) => (req.merchant && req.merchant.id) || ipKey(req) });
-const { MAX_PAISE_SLOTS, round2, buildUpiUri, getActiveCashier, evaluateSession } = require('../services/checkout.service');
+const { MAX_PAISE_SLOTS, round2, buildUpiUri, getActiveCashier, evaluateSession, verifyManualUtr } = require('../services/checkout.service');
 
 const ORDER_MINUTES = 15;                                         // developer order kitni der valid rahe
 const MIN_AMOUNT = 1;
@@ -328,6 +330,27 @@ router.get('/public-order-status/:orderId', limitPublicStatus, async (req, res) 
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+
+// Customer typed a UTR ("Already paid?"). Marked paid only if the payment really shows up (see verifyManualUtr).
+router.post('/public-verify/:orderId', limitPublicVerify, async (req, res) => {
+  try {
+    const s = await findApiOrder(req.params.orderId);
+    if (!s) return res.status(404).json({ success: false, message: 'Order not found' });
+    const key = `${s.session_id}`;
+    if (wrongUtr.blocked(key)) return res.status(429).json({ success: false, code: 'RATE_LIMIT', message: 'Too many wrong attempts. Please wait 15 minutes, or pay again using the QR shown.' });
+
+    const r = await verifyManualUtr(s, req.body && req.body.utr);
+    if (!r.ok) {
+      if (r.code === 'UTR_NOT_FOUND') wrongUtr.fail(key);
+      return res.status(r.status).json({ success: false, code: r.code, message: r.message });
+    }
+    wrongUtr.reset(key);
+    return res.json({ success: true, message: 'Payment verified!', data: { status: 'paid', order_id: s.session_id, utr: r.result.utr, amount: Number(s.base_amount), pay_amount: Number(s.pay_amount) } });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Could not verify right now. Please try again.' });
   }
 });
 

@@ -138,11 +138,12 @@ const BUTTONS = {
 };
 
 
-// ---------- TEMPLATES (20 ready-made pay page designs) ----------
+// ---------- TEMPLATES (21 ready-made pay page designs) ----------
 // Har template ek poora alag pay-page design hai (apna layout + apni styling). Ye SAB PLANS ke liye FREE hain.
 // 'default' = purana Hamro pay page (jisme Theme section ke rang/shape/font lagte hain).
 // Koi template chunne par pay page us template ke design me khulta hai; success/cancel animation sab me wahi purani rehti hai.
 const TEMPLATE_LIST = [
+  ['ticket-live-status',         '97', 'Ticket',       'Live Status',     true ],
   ['vault-obsidian-gold',        '00', 'Vault',        'Obsidian Gold',   true ],
   ['classic-card-midnight-violet','01', 'Classic Card', 'Midnight Violet', false],
   ['bottom-sheet-neo-brutal',    '03', 'Bottom Sheet', 'Neo Brutal',      false],

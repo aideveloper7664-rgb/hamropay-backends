@@ -278,8 +278,72 @@ async function evaluateSession(s) {
   return done('pending', { auto_detect: true });
 }
 
+
+// Customer typed a UTR ("already paid?"). Money must really be there: the payment email (or Paytm record) has to show
+// this exact UTR, this exact amount, and be newer than the order. A typed UTR alone never marks anything paid.
+// Return: { ok:true, result } | { ok:false, status(http), message, code? }
+async function verifyManualUtr(s, rawUtr) {
+  const utr = String(rawUtr || '').trim();
+  const fail = (status, message, code) => ({ ok: false, status, message, code });
+  if (!/^[A-Za-z0-9]{6,30}$/.test(utr)) return fail(400, 'Please enter a valid UTR (6 to 30 letters or digits).');
+  if (s.status === 'paid') return { ok: true, result: { status: 'paid', utr: s.utr || utr, order_id: s.order_id || null, extra: {} } };
+  if (s.status !== 'pending') return fail(409, `This order is ${s.status}.`, 'ORDER_' + String(s.status).toUpperCase());
+  if (new Date(s.expires_at) <= new Date()) {
+    await supabase.from('checkout_sessions').update({ status: 'expired' }).eq('session_id', s.session_id).eq('status', 'pending');
+    return fail(410, 'This order has expired.', 'ORDER_EXPIRED');
+  }
+  if (s.is_test) return fail(400, 'Test orders are completed from the test simulator.');
+
+  let link = null;
+  let merchant = null;
+  if (s.link_id) {
+    const { data } = await supabase.from('payment_links').select('*, merchants(*)').eq('link_id', s.link_id).maybeSingle();
+    if (!data || data.status !== 'active') return fail(403, 'This payment link is disabled.', 'LINK_DISABLED');
+    link = data; merchant = data.merchants;
+  } else {
+    const { data } = await supabase.from('merchants').select('*').eq('id', s.merchant_id).maybeSingle();
+    merchant = data;
+  }
+  if (!merchant) return fail(404, 'Merchant not found.');
+
+  if (await utrUsed(utr)) return fail(400, 'This UTR was already used for another payment.');
+
+  const amount = Number(s.pay_amount);
+  const cashier = await getActiveCashier(s.merchant_id);
+  let verified = null;
+
+  if (cashier && cashier.type === 'paytm_mid') {
+    let r;
+    try { r = await paytmService.getOrderStatus(cashier.paytm_mid, decryptAppPassword(cashier.paytm_merchant_key), s.session_id); }
+    catch (e) { console.error('[manual-utr] paytm error:', e && e.message); return fail(502, 'Could not reach the payment provider right now. Please try again in a moment.'); }
+    if (paytmService.isPaid(r, s.session_id, amount) && [r.bankTxnId, r.txnId].includes(utr)) verified = { messageId: null };
+  } else if (cashier && GMAIL_PROVIDERS.includes(cashier.type) && cashier.gmail_app_password) {
+    let scan;
+    try {
+      scan = await getFamPayHistory(`${s.merchant_id}:${cashier.id}:manual`, {
+        email: cashier.gmail_email, appPassword: decryptAppPassword(cashier.gmail_app_password), days: 7, limit: 50, ttlMs: 3000, provider: cashier.type
+      });
+    } catch (e) { console.error('[manual-utr] gmail error:', e && e.message); return fail(502, 'Could not check the payment right now. Please try again in a moment.'); }
+    const minTs = new Date(s.created_at).getTime() - 2 * 60 * 1000;
+    const hit = scan.transactions.find((t) =>
+      (t.reference === utr || t.alt_reference === utr) &&
+      Math.abs(t.amount - amount) < 0.005 &&
+      (t.mail_date || t.date) && new Date(t.mail_date || t.date).getTime() >= minTs);
+    if (hit) verified = { messageId: hit.message_id };
+  } else {
+    const gmailService = require('./gmail.service');
+    verified = await gmailService.verifyUTR(utr, amount);
+  }
+
+  if (!verified) return fail(400, `Payment of Rs. ${amount.toFixed(2)} with this UTR was not found yet. Check the UTR and that you paid the exact amount.`, 'UTR_NOT_FOUND');
+
+  const result = await claimAndSettle({ s, link, merchant, reference: utr, messageId: verified.messageId });
+  if (result.status !== 'paid') return fail(409, (result.extra && result.extra.message) || `This order is ${result.status}.`, 'ORDER_' + String(result.status).toUpperCase());
+  return { ok: true, result };
+}
+
 module.exports = {
-  GMAIL_PROVIDERS, SESSION_MINUTES, MAX_PAISE_SLOTS, round2,
+  verifyManualUtr, GMAIL_PROVIDERS, SESSION_MINUTES, MAX_PAISE_SLOTS, round2,
   decryptAppPassword, encryptSecret, buildUpiUri, getActiveCashier, settlePayment, evaluateSession,
   getFamPayHistory
 };
