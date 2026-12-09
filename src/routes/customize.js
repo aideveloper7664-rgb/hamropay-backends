@@ -28,7 +28,10 @@ function settingsOf(m) {
 }
 
 const MIGRATION_RE = /checkout_(layout|pattern|button|template|title|success_msg|support)/;
-const migrationNeeded = (res) => res.status(503).json({ success: false, code: 'MIGRATION_NEEDED', message: 'Run migrations/004_checkout_customization.sql and migrations/005_checkout_template.sql in Supabase first.' });
+const migrationNeeded = (res, error) => {
+  console.error('[customize] migration/schema error:', error && error.message);
+  return res.status(503).json({ success: false, code: 'MIGRATION_NEEDED', message: 'Run migrations/004_checkout_customization.sql and migrations/005_checkout_template.sql in Supabase first.', detail: (error && error.message) || null });
+};
 
 // Public: saare themes (customize page ki gallery)
 router.get('/themes', (req, res) => {
@@ -125,7 +128,7 @@ router.put('/', authMiddleware, async (req, res) => {
     if (Object.keys(patch).length === 0) return res.status(400).json({ success: false, message: 'Nothing to update' });
 
     const { data: m, error } = await supabase.from('merchants').update(patch).eq('id', req.merchant.id).select('*').maybeSingle();
-    if (error) { if (MIGRATION_RE.test(error.message || '')) return migrationNeeded(res); throw error; }
+    if (error) { if (MIGRATION_RE.test(error.message || '')) return migrationNeeded(res, error); throw error; }
     if (!m) return res.status(404).json({ success: false, message: 'Merchant not found' });
 
     return res.json({ success: true, message: 'Checkout page updated', data: { settings: settingsOf(m), branding: T.resolveBranding(m) } });
@@ -169,7 +172,7 @@ router.post('/reset', authMiddleware, async (req, res) => {
       checkout_layout: T.DEFAULTS.layout, checkout_pattern: T.DEFAULTS.pattern, checkout_button: T.DEFAULTS.button, checkout_template: T.DEFAULTS.template,
       checkout_title: null, checkout_success_msg: null, checkout_support: null
     }).eq('id', req.merchant.id).select('*').maybeSingle();
-    if (error) { if (MIGRATION_RE.test(error.message || '')) return migrationNeeded(res); throw error; }
+    if (error) { if (MIGRATION_RE.test(error.message || '')) return migrationNeeded(res, error); throw error; }
     if (!m) return res.status(404).json({ success: false, message: 'Merchant not found' });
     return res.json({ success: true, message: 'Checkout page reset to default', data: { settings: settingsOf(m), branding: T.resolveBranding(m) } });
   } catch (err) {
