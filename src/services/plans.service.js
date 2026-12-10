@@ -281,6 +281,55 @@ async function listWebhookUrls(merchant) {
   return { urls, rows: data || [] };
 }
 
+// ---- Webhook delivery: signed POST, logged in webhook_deliveries, failed ones retried (attempt 2 after 15s, attempt 3 after 90s) ----
+const RETRY_AFTER_MS = [15000, 90000];
+const signBody = (merchant, body) => crypto.createHmac('sha256', String(merchant.developer_api_key || merchant.api_key || '')).update(body).digest('hex');
+
+function logDelivery(row) {
+  try {
+    Promise.resolve(supabase.from('webhook_deliveries').insert([row])).catch(() => {});   // table missing / DB hiccup must never break a payment
+    if (Math.random() < 0.02) {                                                          // light cleanup: keep 14 days
+      Promise.resolve(supabase.from('webhook_deliveries').delete().eq('merchant_id', row.merchant_id).lt('created_at', new Date(Date.now() - 14 * 864e5).toISOString())).catch(() => {});
+    }
+  } catch { /* ignore */ }
+}
+
+// One attempt. Returns { url, ok, status, ms, error }. Always logs. retry=true schedules the next attempt on failure.
+async function deliverWebhook(merchant, url, payload, { attempt = 1, retry = false } = {}) {
+  const body = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  const t0 = Date.now();
+  let out;
+  try {
+    const chk = await checkPublicUrl(url);
+    if (!chk.ok) {
+      out = { url, ok: false, status: null, ms: 0, error: `URL not allowed: ${chk.reason}` };
+    } else {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-HamroPay-Signature': signBody(merchant, body) },
+        body,
+        redirect: 'manual',                       // never follow a redirect into an internal address
+        signal: AbortSignal.timeout(10000)
+      });
+      const st = Number(r.status) || (r.ok ? 200 : 0);
+      const good = st >= 200 && st < 300;
+      out = { url, ok: good, status: st || null, ms: Date.now() - t0, error: good ? null : st >= 300 && st < 400 ? 'Redirects are not followed. Use the final URL.' : `Your server answered HTTP ${st}` };
+    }
+  } catch (e) {
+    out = { url, ok: false, status: null, ms: Date.now() - t0, error: e && e.name === 'TimeoutError' ? 'No response within 10 seconds' : 'Could not reach your server' };
+  }
+  let parsed = null; try { parsed = JSON.parse(body); } catch { /* ignore */ }
+  logDelivery({
+    merchant_id: merchant.id, url, event: parsed && parsed.event ? String(parsed.event) : null, order_id: parsed && parsed.order_id ? String(parsed.order_id) : null,
+    ok: out.ok, status_code: out.status, duration_ms: out.ms, error: out.error, attempt, payload: parsed || { raw: body.slice(0, 500) }
+  });
+  if (!out.ok && retry && attempt <= RETRY_AFTER_MS.length && !/not allowed/.test(out.error || '')) {
+    const t = setTimeout(() => { deliverWebhook(merchant, url, body, { attempt: attempt + 1, retry: true }).catch(() => {}); }, RETRY_AFTER_MS[attempt - 1]);
+    if (t.unref) t.unref();
+  }
+  return out;
+}
+
 // Payment event sab allowed webhooks par bhejo (plan limit se zyada kabhi nahi). Fire-and-forget.
 async function sendWebhooks(merchant, payload) {
   try {
@@ -289,22 +338,8 @@ async function sendWebhooks(merchant, payload) {
     let { urls } = await listWebhookUrls(merchant);
     if (plan.webhooks !== null) urls = urls.slice(0, plan.webhooks);
     const body = JSON.stringify(payload);
-    // HMAC signature so the merchant can check the call really came from HamroPay:
-    //   X-HamroPay-Signature = hex( HMAC-SHA256( merchant api_key, raw request body ) )
-    // secret = the key the merchant uses for the API (hmpay_...)
-    const sig = crypto.createHmac('sha256', String(merchant.developer_api_key || merchant.api_key || '')).update(body).digest('hex');
-    urls.forEach((u) => {
-      checkPublicUrl(u).then((chk) => {
-        if (!chk.ok) { console.warn('[webhook] skipped unsafe url:', chk.reason); return; }
-        return fetch(u, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-HamroPay-Signature': sig },
-          body,
-          redirect: 'manual',                       // never follow a redirect into an internal address
-          signal: AbortSignal.timeout(8000)
-        });
-      }).catch(() => {});
-    });
+    // X-HamroPay-Signature = hex( HMAC-SHA256( merchant api key, raw request body ) )
+    urls.forEach((u) => { deliverWebhook(merchant, u, body, { attempt: 1, retry: true }).catch(() => {}); });
     return urls.length;
   } catch { return 0; }
 }
@@ -364,5 +399,5 @@ module.exports = {
   PLANS, DEFAULT_PLANS, ORDER, DURATION_DAYS, DURATIONS, priceFor, sanitizeOverride, refreshPlans, startPlanRefresh, DAY, PlanError, lookup, getMerchantPlan,
   assertAmount, assertApi, assertFeature, assertAccountType, assertAccountCount, accountLimit,
   linkExpiryDate, commissionPercent, reserveLink, releaseLink,
-  listWebhookUrls, sendWebhooks, effectiveBrandingMerchant, publicPlan, fail, checkCanBuy, activatePlan
+  listWebhookUrls, sendWebhooks, deliverWebhook, effectiveBrandingMerchant, publicPlan, fail, checkCanBuy, activatePlan
 };

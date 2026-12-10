@@ -587,6 +587,53 @@ router.post('/webhooks', authMiddleware, async (req, res) => {
   }
 });
 
+// Test webhook: sends a signed sample "payment.test" event to a saved webhook URL (or all) and reports what the server answered.
+router.post('/webhooks/test', authMiddleware, rateLimit({ windowMs: 60000, max: 10 }), async (req, res) => {
+  try {
+    const { plan } = await P.getMerchantPlan(req.merchant.id);
+    if (!plan.api_orders || plan.webhooks === 0) {
+      return res.status(403).json({ success: false, code: 'PLAN_WEBHOOK_LIMIT', message: `Webhooks are not included in the ${plan.name} plan.` });
+    }
+    let { urls } = await P.listWebhookUrls(req.merchant);
+    if (plan.webhooks !== null) urls = urls.slice(0, plan.webhooks);
+    const want = req.body && req.body.url ? String(req.body.url) : null;
+    if (want) urls = urls.filter((u) => u === want);
+    if (!urls.length) return res.status(400).json({ success: false, message: want ? 'Save this webhook URL first, then test it.' : 'No webhook URL saved yet.' });
+
+    const sample = { event: 'payment.test', test: true, order_id: 'HPTEST' + Date.now().toString(36).toUpperCase(), link_id: null, utr: '000000000000', amount: 1, message: 'This is a test event from HamroPay' };
+    const results = await Promise.all(urls.map((u) => P.deliverWebhook(req.merchant, u, sample, { attempt: 1, retry: false })));
+    return res.json({ success: true, data: results });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Recent delivery attempts (newest first) so the merchant can see what their server answered.
+router.get('/webhooks/deliveries', authMiddleware, async (req, res) => {
+  try {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), 100);
+    const { data, error } = await supabase.from('webhook_deliveries').select('*').eq('merchant_id', req.merchant.id).order('created_at', { ascending: false }).limit(limit);
+    if (error) return res.json({ success: true, data: [], note: 'Delivery log is not set up yet' });
+    return res.json({ success: true, data: data || [] });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Send one logged event again (only to a URL that is still saved)
+router.post('/webhooks/deliveries/:id/resend', authMiddleware, rateLimit({ windowMs: 60000, max: 20 }), async (req, res) => {
+  try {
+    const { data: row } = await supabase.from('webhook_deliveries').select('*').eq('id', req.params.id).eq('merchant_id', req.merchant.id).maybeSingle();
+    if (!row) return res.status(404).json({ success: false, message: 'Delivery not found' });
+    const { urls } = await P.listWebhookUrls(req.merchant);
+    if (!urls.includes(row.url)) return res.status(400).json({ success: false, message: 'This webhook URL is no longer saved' });
+    const result = await P.deliverWebhook(req.merchant, row.url, row.payload || {}, { attempt: 1, retry: false });
+    return res.json({ success: true, data: result });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // Delete webhook: body/query "url" se ek, kuch na do to sab hata do
 router.delete('/webhooks', authMiddleware, async (req, res) => {
   try {
