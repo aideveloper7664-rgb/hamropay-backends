@@ -8,7 +8,8 @@ const P = require('../services/plans.service');
 // Safe text: tags/control chars hatao, trim, length limit. Frontend ise text ki tarah hi dikhata hai.
 const cleanText = (v, max) => String(v).replace(/[<>\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-function settingsOf(m) {
+function settingsOf(m, scope) {
+  m = T.forScope(m, scope);
   return {
     theme: T.isValidTheme(m.checkout_theme) ? m.checkout_theme : T.DEFAULTS.theme,
     color: m.checkout_color || null,
@@ -20,23 +21,26 @@ function settingsOf(m) {
     layout: T.LAYOUTS[m.checkout_layout] ? m.checkout_layout : T.DEFAULTS.layout,
     pattern: T.PATTERNS[m.checkout_pattern] ? m.checkout_pattern : T.DEFAULTS.pattern,
     button: T.BUTTONS[m.checkout_button] ? m.checkout_button : T.DEFAULTS.button,
-    template: T.isValidTemplate(m.checkout_template) ? m.checkout_template : T.DEFAULTS.template,
+    template: T.isValidTemplate(m.checkout_template, scope) ? m.checkout_template : T.DEFAULTS.template,
     title: m.checkout_title || null,
     success_msg: m.checkout_success_msg || null,
     support: m.checkout_support || null
   };
 }
 
+const scopeOf = (req) => T.normScope((req.query && req.query.scope) || (req.body && req.body.scope));
+const prefixKeys = (patch, scope) => (scope === 'link' ? Object.fromEntries(Object.entries(patch).map(([k, v]) => ['link_' + k, v])) : patch);
+
 const MIGRATION_RE = /checkout_(layout|pattern|button|template|title|success_msg|support)/;
 const migrationNeeded = (res, error) => {
   console.error('[customize] migration/schema error:', error && error.message);
-  return res.status(503).json({ success: false, code: 'MIGRATION_NEEDED', message: 'Run migrations/004_checkout_customization.sql and migrations/005_checkout_template.sql in Supabase first.', detail: (error && error.message) || null });
+  return res.status(503).json({ success: false, code: 'MIGRATION_NEEDED', message: 'Run the checkout customization SQL (004, 005 and 008_link_checkout.sql) in Supabase first.', detail: (error && error.message) || null });
 };
 
 // Public: saare themes (customize page ki gallery)
 router.get('/themes', (req, res) => {
   res.set('Cache-Control', 'public, max-age=300');
-  return res.json({ success: true, data: T.catalog() });
+  return res.json({ success: true, data: T.catalog(req.query.scope) });
 });
 
 // Merchant: abhi ki settings + pay page par kaisa dikhega
@@ -44,8 +48,9 @@ router.get('/', authMiddleware, async (req, res) => {
   try {
     const { data: m, error } = await supabase.from('merchants').select('*').eq('id', req.merchant.id).maybeSingle();
     if (error || !m) return res.status(404).json({ success: false, message: 'Merchant not found' });
+    const scope = scopeOf(req);
     const { plan } = await P.getMerchantPlan(req.merchant.id);
-    return res.json({ success: true, data: { settings: settingsOf(m), branding: T.resolveBranding(P.effectiveBrandingMerchant(m, plan)), access: { custom_pages: plan.custom_pages, qr_theme: plan.qr_theme, branding: plan.branding, templates: true, plan: plan.name } } });
+    return res.json({ success: true, data: { scope, settings: settingsOf(m, scope), branding: T.resolveBranding(P.effectiveBrandingMerchant(T.forScope(m, scope), plan)), access: { custom_pages: plan.custom_pages, qr_theme: plan.qr_theme, branding: plan.branding, templates: true, plan: plan.name } } });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -55,6 +60,7 @@ router.get('/', authMiddleware, async (req, res) => {
 router.put('/', authMiddleware, async (req, res) => {
   try {
     const b = req.body || {};
+    const scope = scopeOf(req);
     const patch = {};
     const errors = [];
 
@@ -109,7 +115,7 @@ router.put('/', authMiddleware, async (req, res) => {
     // TEMPLATE: har plan (FREE bhi) ke liye allowed. Koi PLAN_FEATURE check nahi.
     if (b.template !== undefined) {
       if (b.template === null || b.template === '') patch.checkout_template = T.DEFAULTS.template;
-      else if (typeof b.template !== 'string' || !T.isValidTemplate(b.template)) errors.push({ field: 'template', msg: 'Unknown template' });
+      else if (typeof b.template !== 'string' || !T.isValidTemplate(b.template, scope)) errors.push({ field: 'template', msg: scope === 'link' ? 'Unknown payment-link template' : 'Unknown order template' });
       else patch.checkout_template = b.template;
     }
     for (const [k, map, col] of [['layout', T.LAYOUTS, 'checkout_layout'], ['pattern', T.PATTERNS, 'checkout_pattern'], ['button', T.BUTTONS, 'checkout_button']]) {
@@ -127,11 +133,11 @@ router.put('/', authMiddleware, async (req, res) => {
     if (errors.length) return res.status(400).json({ success: false, message: 'Validation failed', errors });
     if (Object.keys(patch).length === 0) return res.status(400).json({ success: false, message: 'Nothing to update' });
 
-    const { data: m, error } = await supabase.from('merchants').update(patch).eq('id', req.merchant.id).select('*').maybeSingle();
+    const { data: m, error } = await supabase.from('merchants').update(prefixKeys(patch, scope)).eq('id', req.merchant.id).select('*').maybeSingle();
     if (error) { if (MIGRATION_RE.test(error.message || '')) return migrationNeeded(res, error); throw error; }
     if (!m) return res.status(404).json({ success: false, message: 'Merchant not found' });
 
-    return res.json({ success: true, message: 'Checkout page updated', data: { settings: settingsOf(m), branding: T.resolveBranding(m) } });
+    return res.json({ success: true, message: 'Checkout page updated', data: { scope, settings: settingsOf(m, scope), branding: T.resolveBranding(T.forScope(m, scope)) } });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -140,6 +146,7 @@ router.put('/', authMiddleware, async (req, res) => {
 // Merchant: draft ka live preview. Kuch save nahi hota; wahi hisaab chalta hai jo asli pay page par chalega.
 router.post('/preview', authMiddleware, (req, res) => {
   const b = req.body || {};
+  const scope = scopeOf(req);
   const lim = T.catalog().limits;
   let logo = null;
   try { const u = new URL(String(b.logo_url || '')); if (u.protocol === 'https:' && String(b.logo_url).length <= lim.logo_url) logo = String(b.logo_url); } catch { /* invalid -> no logo */ }
@@ -155,26 +162,27 @@ router.post('/preview', authMiddleware, (req, res) => {
     checkout_layout: T.LAYOUTS[b.layout] ? b.layout : undefined,
     checkout_pattern: T.PATTERNS[b.pattern] ? b.pattern : undefined,
     checkout_button: T.BUTTONS[b.button] ? b.button : undefined,
-    checkout_template: T.isValidTemplate(b.template) ? b.template : undefined,
+    checkout_template: T.isValidTemplate(b.template, scope) ? b.template : undefined,
     checkout_title: typeof b.title === 'string' ? (cleanText(b.title, lim.title) || null) : null,
     checkout_success_msg: typeof b.success_msg === 'string' ? (cleanText(b.success_msg, lim.success_msg) || null) : null,
     checkout_support: typeof b.support === 'string' ? (cleanText(b.support, lim.support) || null) : null
   };
-  return res.json({ success: true, data: { branding: T.resolveBranding(draft) } });
+  return res.json({ success: true, data: { scope, branding: T.resolveBranding(draft) } });
 });
 
 // Merchant: sab kuch default par wapas
 router.post('/reset', authMiddleware, async (req, res) => {
   try {
-    const { data: m, error } = await supabase.from('merchants').update({
+    const scope = scopeOf(req);
+    const { data: m, error } = await supabase.from('merchants').update(prefixKeys({
       checkout_theme: T.DEFAULTS.theme, checkout_color: null, checkout_brand_name: null,
       checkout_logo_url: null, checkout_footer: null, checkout_shape: T.DEFAULTS.shape, checkout_font: T.DEFAULTS.font,
       checkout_layout: T.DEFAULTS.layout, checkout_pattern: T.DEFAULTS.pattern, checkout_button: T.DEFAULTS.button, checkout_template: T.DEFAULTS.template,
       checkout_title: null, checkout_success_msg: null, checkout_support: null
-    }).eq('id', req.merchant.id).select('*').maybeSingle();
+    }, scope)).eq('id', req.merchant.id).select('*').maybeSingle();
     if (error) { if (MIGRATION_RE.test(error.message || '')) return migrationNeeded(res, error); throw error; }
     if (!m) return res.status(404).json({ success: false, message: 'Merchant not found' });
-    return res.json({ success: true, message: 'Checkout page reset to default', data: { settings: settingsOf(m), branding: T.resolveBranding(m) } });
+    return res.json({ success: true, message: 'Checkout page reset to default', data: { scope, settings: settingsOf(m, scope), branding: T.resolveBranding(T.forScope(m, scope)) } });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

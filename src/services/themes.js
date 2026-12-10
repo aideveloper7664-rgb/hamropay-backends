@@ -190,7 +190,24 @@ const TEMPLATES = Object.fromEntries([
   ['default', { id: 'default', no: null, name: 'Hamro Classic', layout: 'Default', style: 'Theme based', is_new: false, free: true }],
   ...TEMPLATE_LIST.map(([id, no, layout, style, isNew]) => [id, { id, no, name: `${layout} · ${style}`, layout, style, is_new: isNew, free: true }])
 ]);
-const isValidTemplate = (id) => Object.prototype.hasOwnProperty.call(TEMPLATES, id);
+// Scope: 'order' = API/developer order checkout, 'link' = payment-link checkout. Templates numbered 101-120 are payment-link only.
+const SCOPES = ['order', 'link'];
+const normScope = (s) => (s === 'link' ? 'link' : 'order');
+const templateScope = (id) => (id === 'default' ? 'both' : (Number((TEMPLATES[id] || {}).no) >= 101 ? 'link' : 'order'));
+const isValidTemplate = (id, scope) => {
+  if (!Object.prototype.hasOwnProperty.call(TEMPLATES, id)) return false;
+  if (!scope) return true;
+  const ts = templateScope(id);
+  return ts === 'both' || ts === normScope(scope);
+};
+// Merchant row -> checkout_* view for one scope. 'link' reads link_checkout_* columns (own look, own template).
+const FORSCOPE_KEYS = ['theme', 'color', 'brand_name', 'logo_url', 'footer', 'shape', 'font', 'layout', 'pattern', 'button', 'template', 'title', 'success_msg', 'support'];
+function forScope(m, scope) {
+  if (!m || normScope(scope) !== 'link') return m;
+  const out = { ...m };
+  for (const k of FORSCOPE_KEYS) out['checkout_' + k] = m['link_checkout_' + k] === undefined ? null : m['link_checkout_' + k];
+  return out;
+}
 
 const DEFAULTS = { theme: 'default', color: null, brand_name: null, logo_url: null, footer: null, shape: 'round', font: 'modern',
   layout: 'classic', pattern: 'none', button: 'gradient', template: 'default', title: null, success_msg: null, support: null };
@@ -225,7 +242,7 @@ function resolveBranding(m) {
   const layout = LAYOUTS[m.checkout_layout] || LAYOUTS[DEFAULTS.layout];
   const pattern = PATTERNS[m.checkout_pattern] || PATTERNS[DEFAULTS.pattern];
   const button = BUTTONS[m.checkout_button] || BUTTONS[DEFAULTS.button];
-  const template = TEMPLATES[m.checkout_template] || TEMPLATES[DEFAULTS.template];
+  const template = TEMPLATES[m.checkout_template] || TEMPLATES[DEFAULTS.template];   // (scope check is done by the callers)
 
   let accent = theme.accent, accent2 = theme.accent2, onAccent = theme.onAccent;
   const custom = m.checkout_color && HEX.test(m.checkout_color) ? m.checkout_color.toLowerCase() : null;
@@ -311,7 +328,8 @@ function buttonVars(id, accent, accent2, onAccent) {
 }
 
 // Catalog (customize page ki gallery): har theme ka preview rang + group
-function catalog() {
+function catalog(scope) {
+  const sc = scope ? normScope(scope) : null;
   return {
     themes: THEMES.map((t) => ({
       id: t.id, name: t.name, group: t.group, mode: t.mode,
@@ -322,11 +340,11 @@ function catalog() {
     layouts: Object.values(LAYOUTS).map(({ id, name, hint }) => ({ id, name, hint })),
     patterns: Object.values(PATTERNS).map(({ id, name }) => ({ id, name })),
     buttons: Object.values(BUTTONS).map(({ id, name }) => ({ id, name })),
-    templates: Object.values(TEMPLATES).map(({ id, no, name, layout, style, is_new, free }) => ({ id, no, name, layout, style, is_new, free })),
+    templates: Object.values(TEMPLATES).filter((t) => !sc || isValidTemplate(t.id, sc)).map(({ id, no, name, layout, style, is_new, free }) => ({ id, no, name, layout, style, is_new, free })),
     accent_presets: ['#ff2d55', '#f97316', '#fbbf24', '#84cc16', '#10b981', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#d946ef', '#ec4899', '#ef4444', '#64748b'],
     limits: LIMITS,
     defaults: DEFAULTS
   };
 }
 
-module.exports = { TEMPLATES, isValidTemplate, THEMES, SHAPES, FONTS, LAYOUTS, PATTERNS, BUTTONS, LIMITS, DEFAULTS, HEX, isValidTheme, resolveBranding, catalog, contrast, luminance, mix };
+module.exports = { TEMPLATES, isValidTemplate, normScope, forScope, SCOPES, THEMES, SHAPES, FONTS, LAYOUTS, PATTERNS, BUTTONS, LIMITS, DEFAULTS, HEX, isValidTheme, resolveBranding, catalog, contrast, luminance, mix };

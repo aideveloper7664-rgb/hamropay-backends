@@ -59,3 +59,40 @@ test('templates: unknown rejected, preview + reset work', async () => {
   r = await T.call('POST', '/api/customize/reset', {}, T.M);
   assert.strictEqual(r.j.data.settings.template, 'default');
 });
+
+test('scopes: order and link keep separate looks and templates', async () => {
+  seed(T.fake, 'BUSINESS');
+  let r = await T.call('PUT', '/api/customize?scope=link', { template: 'ticket-stub-arctic-white', theme: 'lava' }, T.M);
+  assert.strictEqual(r.s, 200, JSON.stringify(r.j));
+  assert.strictEqual(r.j.data.scope, 'link'); assert.strictEqual(r.j.data.settings.template, 'ticket-stub-arctic-white');
+  r = await T.call('PUT', '/api/customize', { template: 'wallet-card-cyber-neon', theme: 'midnight' }, T.M);
+  assert.strictEqual(r.s, 200);
+  r = await T.call('GET', '/api/customize?scope=link', null, T.M);
+  assert.strictEqual(r.j.data.settings.template, 'ticket-stub-arctic-white'); assert.strictEqual(r.j.data.settings.theme, 'lava');
+  r = await T.call('GET', '/api/customize', null, T.M);
+  assert.strictEqual(r.j.data.settings.template, 'wallet-card-cyber-neon'); assert.strictEqual(r.j.data.settings.theme, 'midnight');
+});
+test('scopes: templates cannot cross over', async () => {
+  seed(T.fake, 'BUSINESS');
+  let r = await T.call('PUT', '/api/customize?scope=link', { template: 'wallet-card-cyber-neon' }, T.M);
+  assert.strictEqual(r.s, 400);
+  r = await T.call('PUT', '/api/customize', { template: 'ticket-stub-arctic-white' }, T.M);
+  assert.strictEqual(r.s, 400);
+  r = await T.call('GET', '/api/customize/themes?scope=link');
+  assert.strictEqual(r.j.data.templates.length, 21);   // 20 + default
+  r = await T.call('GET', '/api/customize/themes?scope=order');
+  assert.strictEqual(r.j.data.templates.length, 22);   // 21 + default
+});
+test('scopes: link reset leaves order look alone; preview uses scope', async () => {
+  seed(T.fake, 'BUSINESS');
+  await T.call('PUT', '/api/customize', { theme: 'midnight' }, T.M);
+  await T.call('PUT', '/api/customize?scope=link', { theme: 'lava' }, T.M);
+  let r = await T.call('POST', '/api/customize/reset?scope=link', {}, T.M);
+  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.data.settings.theme, 'default');
+  r = await T.call('GET', '/api/customize', null, T.M);
+  assert.strictEqual(r.j.data.settings.theme, 'midnight');
+  r = await T.call('POST', '/api/customize/preview?scope=link', { template: 'dock-plum-wine' }, T.M);
+  assert.strictEqual(r.j.data.branding.template, 'dock-plum-wine');
+  r = await T.call('POST', '/api/customize/preview', { template: 'dock-plum-wine' }, T.M);
+  assert.strictEqual(r.j.data.branding.template, 'default');
+});

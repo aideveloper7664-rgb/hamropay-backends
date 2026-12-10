@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
-const { resolveBranding } = require('../services/themes');
+const { resolveBranding, forScope } = require('../services/themes');
 const {
   SESSION_MINUTES, MAX_PAISE_SLOTS, round2,
   decryptAppPassword, buildUpiUri, getActiveCashier, settlePayment, evaluateSession, getFamPayHistory
@@ -258,7 +258,7 @@ router.get('/:linkId', limitGetLink, async (req, res) => {
         status: data.status,
         is_test: !!data.is_test,
         merchant_name: data.merchants?.name || '',
-        branding: resolveBranding(P.effectiveBrandingMerchant(data.merchants, ownerPlan)),
+        branding: resolveBranding(P.effectiveBrandingMerchant(forScope(data.merchants, 'link'), ownerPlan)),
         expires_at: data.expires_at || null,
         redirect_url: data.redirect_url || null,
         usage_limit: data.usage_limit || null,
