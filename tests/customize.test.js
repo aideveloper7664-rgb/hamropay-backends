@@ -35,7 +35,7 @@ test('templates: catalog has 21 templates + default, all free', async () => {
   seed(T.fake);
   const r = await T.call('GET', '/api/customize/themes');
   const t = r.j.data.templates;
-  assert.strictEqual(t.length, 22);
+  assert.strictEqual(t.length, 42);
   assert.ok(t.every((x) => x.free === true));
   assert.ok(t.some((x) => x.id === 'default') && t.some((x) => x.id === 'vault-obsidian-gold'));
 });

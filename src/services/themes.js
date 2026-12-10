@@ -143,6 +143,27 @@ const BUTTONS = {
 // 'default' = purana Hamro pay page (jisme Theme section ke rang/shape/font lagte hain).
 // Koi template chunne par pay page us template ke design me khulta hai; success/cancel animation sab me wahi purani rehti hai.
 const TEMPLATE_LIST = [
+  // ---- payment-link / checkout templates 101-120 ----
+  ['ticket-stub-arctic-white',    '101', 'Ticket Stub', 'Arctic White', true ],
+  ['ticket-stub-obsidian-gold',   '102', 'Ticket Stub', 'Obsidian Gold', true ],
+  ['split-panel-ocean-navy',      '103', 'Split Panel', 'Ocean Navy', true ],
+  ['split-panel-mint-fresh',      '104', 'Split Panel', 'Mint Fresh', true ],
+  ['terminal-cyber-neon',         '105', 'Terminal', 'Cyber Neon', true ],
+  ['terminal-forest-moss',        '106', 'Terminal', 'Forest Moss', true ],
+  ['receipt-editorial-ink',       '107', 'Receipt', 'Editorial Ink', true ],
+  ['receipt-desert-sand',         '108', 'Receipt', 'Desert Sand', true ],
+  ['island-aurora-glass',         '109', 'Island', 'Aurora Glass', true ],
+  ['island-lavender-cloud',       '110', 'Island', 'Lavender Cloud', true ],
+  ['timeline-midnight-violet',    '111', 'Timeline', 'Midnight Violet', true ],
+  ['timeline-rose-quartz',        '112', 'Timeline', 'Rose Quartz', true ],
+  ['poster-neo-brutal',           '113', 'Poster', 'Neo Brutal', true ],
+  ['poster-lime-punch',           '114', 'Poster', 'Lime Punch', true ],
+  ['dock-sunset-pop',             '115', 'Dock', 'Sunset Pop', true ],
+  ['dock-plum-wine',              '116', 'Dock', 'Plum Wine', true ],
+  ['card-stack-candy-pop',        '117', 'Card Stack', 'Candy Pop', true ],
+  ['card-stack-coffee-cream',     '118', 'Card Stack', 'Coffee Cream', true ],
+  ['ledger-slate-mono',           '119', 'Ledger', 'Slate Mono', true ],
+  ['ledger-ice-blue',             '120', 'Ledger', 'Ice Blue', true ],
   ['ticket-live-status',         '97', 'Ticket',       'Live Status',     true ],
   ['vault-obsidian-gold',        '00', 'Vault',        'Obsidian Gold',   true ],
   ['classic-card-midnight-violet','01', 'Classic Card', 'Midnight Violet', false],
