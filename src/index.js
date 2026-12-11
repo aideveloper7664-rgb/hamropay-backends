@@ -69,7 +69,15 @@ app.get('/docs', (req, res, next) => {
 app.get('/docs.js', sendStatic('docs.js', 'application/javascript; charset=utf-8'));
 app.get('/hamropay-pay.js', sendStatic('hamropay-pay.js', 'application/javascript; charset=utf-8'));
 app.get('/email-logo.png', sendStatic('pdf-logo.png', 'image/png'));   // OTP email logo
-app.get(['/support-chat', '/support-chat/'], sendStatic('support-chat.html', 'text/html; charset=utf-8'));   // AI support chat (opens in a new tab)
+app.get(['/support-chat', '/support-chat/'], (req, res, next) => {
+  // FRONTEND_URL set ho to naya (sidebar + model switch) chat frontend par khulta hai; warna simple built-in page
+  const fe = (process.env.FRONTEND_URL || '').trim().replace(/\/+$/, '');
+  if (/^https?:\/\//i.test(fe)) {
+    const q = typeof req.query.agent === 'string' ? '?agent=' + encodeURIComponent(req.query.agent) : '';
+    return res.redirect(302, fe + '/support-chat' + q);
+  }
+  return sendStatic('support-chat.html', 'text/html; charset=utf-8')(req, res, next);
+});   // AI support chat (opens in a new tab)
 app.get(['/admin-panel', '/admin-panel/'], sendStatic('admin.html', 'text/html; charset=utf-8'));   // admin dashboard (login needs a DB admin account)
 
 // Health check
