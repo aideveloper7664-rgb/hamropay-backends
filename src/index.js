@@ -66,6 +66,8 @@ app.get('/docs', (req, res, next) => {
 }, sendStatic('docs.html', 'text/html; charset=utf-8'));
 app.get('/docs.js', sendStatic('docs.js', 'application/javascript; charset=utf-8'));
 app.get('/hamropay-pay.js', sendStatic('hamropay-pay.js', 'application/javascript; charset=utf-8'));
+app.get('/email-logo.png', sendStatic('pdf-logo.png', 'image/png'));   // OTP email logo
+app.get(['/admin-panel', '/admin-panel/'], sendStatic('admin.html', 'text/html; charset=utf-8'));   // admin dashboard (login needs a DB admin account)
 
 // Health check
 app.get('/', (req, res) => {

@@ -104,3 +104,12 @@ test('GET /api/developer/orders: stats.total is the real count (not capped at 50
   assert.strictEqual(r2.j.data.length, 60);
   T2.server.close();
 });
+
+test('otpEmail: branded html for every purpose', () => {
+  const { otpEmail } = require('../src/services/mail.service');
+  for (const purpose of ['signup', 'login', 'reset', 'backup_clear']) {
+    const m = otpEmail('123456', { purpose, minutes: 10 });
+    assert.ok(m.html.includes('email-logo.png') && m.html.includes('>1<') && m.html.includes('10 minutes'));
+    assert.ok(m.subject.includes('123456') && m.text.includes('123456'));
+  }
+});

@@ -49,42 +49,30 @@ async function sendMail({ to, subject, html, text }) {
 
 function otpEmail(code, { isNew, purpose, minutes }) {
   purpose = purpose || (isNew ? 'signup' : 'login');
-  const BRAND = '#4f46e5';
-  const heading = { signup: 'Verify your email', login: 'Your login code', reset: 'Reset your password', backup_clear: 'Confirm data deletion' }[purpose] || 'Your verification code';
+  const logo = process.env.MAIL_LOGO_URL || `${(process.env.BACKEND_URL || 'https://hamropay-backends-54xp.onrender.com').replace(/\/+$/, '')}/email-logo.png`;
+  const label = { signup: 'VERIFICATION', login: 'SECURE LOGIN', reset: 'PASSWORD RESET', backup_clear: 'DATA DELETION' }[purpose] || 'VERIFICATION';
+  const heading = { signup: 'Welcome to HamroPay', login: 'Your login code', reset: 'Reset your password', backup_clear: 'Confirm data deletion' }[purpose] || 'Your verification code';
   const intro = {
-    signup: 'Welcome to HamroPay! Enter this code to finish creating your account.',
+    signup: 'Use this code to verify your email and finish creating your account.',
     login: 'Use this code to log in to your HamroPay account.',
     reset: 'Use this code to set a new password for your HamroPay account.',
     backup_clear: 'Use this code to confirm deleting your backed-up data from HamroPay. This cannot be undone.'
   }[purpose] || 'Use this code to continue.';
   const digits = String(code).split('').map((d) =>
-    `<td style="padding:0 3px"><div style="width:42px;height:54px;line-height:54px;text-align:center;font-size:28px;font-weight:700;font-family:'Courier New',monospace;color:#111827;background:#f3f4f6;border:1px solid #e5e7eb;border-radius:10px">${esc(d)}</div></td>`
+    `<td style="padding:0 3px"><div style="width:42px;height:56px;line-height:56px;text-align:center;font-size:28px;font-weight:700;font-family:'Courier New',monospace;color:#ffffff;background:#1d1d29;border:1px solid #ff1e4b;border-radius:12px">${esc(d)}</div></td>`
   ).join('');
-  const html = `<!doctype html><html><body style="margin:0;padding:0;background:#f4f5f7">
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"></head><body style="margin:0;padding:0;background:#0b0b10">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(code)} is your HamroPay code. Expires in ${minutes} minutes.</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;padding:28px 12px"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;background:#ffffff;border-radius:16px;overflow:hidden;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.06)">
-<tr><td style="background:${BRAND};padding:22px 28px">
-<span style="font-size:22px;font-weight:800;color:#ffffff;letter-spacing:.3px">Hamro<span style="color:#c7d2fe">Pay</span></span>
-</td></tr>
-<tr><td style="padding:30px 28px 8px">
-<h1 style="margin:0 0 8px;font-size:22px;color:#111827">${esc(heading)}</h1>
-<p style="margin:0;font-size:15px;line-height:1.5;color:#4b5563">${esc(intro)}</p>
-</td></tr>
-<tr><td align="center" style="padding:22px 28px 6px">
-<table role="presentation" cellpadding="0" cellspacing="0"><tr>${digits}</tr></table>
-</td></tr>
-<tr><td style="padding:14px 28px 4px">
-<p style="margin:0;text-align:center;font-size:13px;color:#6b7280">This code expires in <b style="color:#111827">${minutes} minutes</b>.</p>
-</td></tr>
-<tr><td style="padding:18px 28px 28px">
-<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:12px 14px;font-size:12.5px;line-height:1.5;color:#9a3412">
-&#128274; Never share this code with anyone. HamroPay will never ask for it.</div>
-</td></tr>
-<tr><td style="border-top:1px solid #eef0f3;padding:16px 28px;background:#fafafa">
-<p style="margin:0;font-size:12px;line-height:1.5;color:#9ca3af">If you did not request this, you can safely ignore this email. Someone may have typed your email by mistake.</p>
-<p style="margin:8px 0 0;font-size:12px;color:#9ca3af">&copy; HamroPay &middot; Secure UPI payments</p>
-</td></tr>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0b0b10;padding:28px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#14141c;border:1px solid #2a2a36;border-radius:20px;overflow:hidden;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif">
+<tr><td align="center" bgcolor="#2a0a14" style="padding:34px 28px 14px;background:#2a0a14;background-image:linear-gradient(180deg,#3a0715 0%,#14141c 100%)"><img src="${esc(logo)}" width="84" height="84" alt="HamroPay" style="display:block;border-radius:20px;border:0"></td></tr>
+<tr><td align="center" style="padding:6px 32px 0"><div style="font-size:11px;letter-spacing:3px;color:#ff1e4b;font-weight:700">${label}</div>
+<h1 style="margin:10px 0 8px;font-size:24px;color:#ffffff">${esc(heading)}</h1>
+<p style="margin:0;font-size:14px;line-height:1.6;color:#9a9aae">${esc(intro)}</p></td></tr>
+<tr><td align="center" style="padding:26px 12px 6px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>${digits}</tr></table></td></tr>
+<tr><td align="center" style="padding:14px"><span style="font-size:13px;color:#9a9aae">Expires in <b style="color:#ffffff">${minutes} minutes</b></span></td></tr>
+<tr><td style="padding:8px 28px 26px"><div style="background:#1d1d29;border-left:3px solid #ff1e4b;border-radius:8px;padding:12px 14px;font-size:12.5px;line-height:1.5;color:#b8b8c8">&#128274; Never share this code. HamroPay will never ask for it.</div></td></tr>
+<tr><td align="center" style="padding:16px;border-top:1px solid #2a2a36;font-size:11.5px;line-height:1.6;color:#6b6b80">If you didn't request this, you can safely ignore this email.<br>&copy; HamroPay &middot; Secure UPI payments</td></tr>
 </table></td></tr></table></body></html>`;
   const text = `${heading}\n\n${intro}\n\nYour code: ${code}\nThis code expires in ${minutes} minutes. Never share it with anyone.\n\nIf you did not request this, ignore this email.`;
   return { subject: purpose === 'signup' ? `${code} is your HamroPay verification code` : purpose === 'reset' ? `${code} is your HamroPay password reset code` : purpose === 'backup_clear' ? `${code} confirms deleting your HamroPay data` : `${code} is your HamroPay login code`, html, text };
