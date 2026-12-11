@@ -80,3 +80,30 @@ test('support: admin config, public config, chat', async () => {
     assert.equal(page.status, 200);
   } finally { server.close(); }
 });
+
+test('support: GEMINI_API_KEY env is the default key (never stored, never exposed)', async () => {
+  process.env.GEMINI_API_KEY = 'AIzaEnvDefaultKey1234';
+  delete require.cache[require.resolve('../src/routes/support')];
+  const { call, server, fake } = await boot();
+  fake.tables.admins = [{ id: 'adm1', email: 'a@x', is_active: true }];
+  fake.tables.support_config = [];
+  const real = global.fetch; let seen;
+  try {
+    const A = { Authorization: 'Bearer ' + require('jsonwebtoken').sign({ role: 'admin', email: 'a@x', aid: 'adm1' }, 'testsecret') };
+    const pc = await call('GET', '/api/support/config');
+    assert.deepEqual(pc.j.agents.map((a) => a.id), ['x']);        // X default ON, Y off
+    assert.ok(!JSON.stringify(pc.j).includes('AIzaEnv'));
+    global.fetch = async (u, o) => (String(u).includes('generativelanguage') ? (seen = { u, o }, { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'hi' }] } }] }) }) : real(u, o));
+    const c = await call('POST', '/api/support/chat', { agent: 'x', messages: [{ role: 'user', content: 'hello' }] });
+    assert.equal(c.j.reply, 'hi', JSON.stringify(c.j));
+    assert.equal(seen.o.headers['x-goog-api-key'], 'AIzaEnvDefaultKey1234');
+    assert.ok(String(seen.u).includes('gemini-3.5-flash-lite'));
+    const g = await call('GET', '/admin/support', null, A);
+    assert.equal(g.j.data.agents[0].key_hint, 'server default');
+    assert.ok(!JSON.stringify(g.j).includes('AIzaEnv'));
+    // saving other fields must not copy env key into DB
+    await call('PUT', '/admin/support', { agents: [{ id: 'x', enabled: true, provider: 'gemini', model: 'gemini-3.8-flash', name: 'HamroPay X' }] }, A);
+    const rows = JSON.stringify(fake.tables.support_config || []);
+    assert.ok(!rows.includes('AIzaEnv'));
+  } finally { global.fetch = real; server.close(); delete process.env.GEMINI_API_KEY; delete require.cache[require.resolve('../src/routes/support')]; }
+});

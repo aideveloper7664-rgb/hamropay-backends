@@ -16,15 +16,19 @@ const ICONS = ['telegram', 'whatsapp', 'instagram', 'youtube', 'email', 'phone',
 const PROVIDERS = ['openai', 'anthropic', 'gemini'];   // openai = koi bhi OpenAI-compatible (OpenAI, Groq, OpenRouter, DeepSeek, Together...)
 const DEFAULT_PROMPT = 'You are a friendly support assistant for HamroPay, a UPI payment gateway for merchants (payment links, order API, Hamro Credits, withdrawals, webhooks). Answer briefly and clearly. Reply in the language the user writes in (English, Hindi or Hinglish). If you are not sure, or the issue needs account access, ask the user to contact the human support team. Never ask for passwords, OTPs or API keys.';
 
+// Render env GEMINI_API_KEY = default Gemini key (DB me key na ho to yahi use hoti hai; repo me kabhi nahi likhte)
+const envGemini = () => (process.env.GEMINI_API_KEY || '').trim();
+const defaultGeminiModel = () => (process.env.GEMINI_DEFAULT_MODEL || 'gemini-3.5-flash-lite').trim();
+
 const DEFAULT_LINKS = [
   { id: 'telegram', label: 'Telegram', desc: 'Join our channel for updates & live chat', icon: 'telegram', url: 'https://t.me/hamropay_support', enabled: true },
   { id: 'instagram', label: 'Instagram', desc: 'DM us — we reply fast', icon: 'instagram', url: 'https://instagram.com/hamropay', enabled: true },
   { id: 'youtube', label: 'YouTube', desc: 'Tutorials & product videos', icon: 'youtube', url: 'https://youtube.com/hamropay', enabled: true },
   { id: 'whatsapp', label: 'WhatsApp', desc: 'Message us directly on WhatsApp', icon: 'whatsapp', url: 'https://wa.me/9779800000000', enabled: true }
 ];
-const DEFAULT_AGENTS = [
-  { id: 'x', name: 'HamroPay X', tagline: 'Payments, links & API help', enabled: false, provider: 'openai', base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini', api_key: '', system_prompt: DEFAULT_PROMPT },
-  { id: 'y', name: 'HamroPay Y', tagline: 'Credits, withdrawals & account help', enabled: false, provider: 'openai', base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini', api_key: '', system_prompt: DEFAULT_PROMPT }
+const defaultAgents = () => [
+  { id: 'x', name: 'HamroPay X', tagline: 'Payments, links & API help', enabled: !!envGemini(), provider: 'gemini', base_url: '', model: defaultGeminiModel(), api_key: '', system_prompt: DEFAULT_PROMPT },
+  { id: 'y', name: 'HamroPay Y', tagline: 'Credits, withdrawals & account help', enabled: false, provider: 'gemini', base_url: '', model: defaultGeminiModel(), api_key: '', system_prompt: DEFAULT_PROMPT }
 ];
 
 const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
@@ -41,11 +45,15 @@ async function save(key, value) {
   const { error } = await supabase.from('support_config').upsert([{ key, value, updated_at: new Date().toISOString() }], { onConflict: 'key' });
   if (error) throw error;
 }
-const getAgents = async () => {
+// raw = jo DB me save hai (admin save isi pe chalta hai); getAgents = raw + env default key (chat/test/public ke liye)
+const getRawAgents = async () => {
   const saved = await load('agents', null);
   // x aur y hamesha maujood rahen
-  return DEFAULT_AGENTS.map((d) => ({ ...d, ...((saved || []).find((a) => a.id === d.id) || {}) }));
+  return defaultAgents().map((d) => ({ ...d, ...((saved || []).find((a) => a.id === d.id) || {}) }));
 };
+const getAgents = async () => (await getRawAgents()).map((a) => (
+  !a.api_key && a.provider === 'gemini' && envGemini() ? { ...a, api_key: envGemini(), key_from_env: true } : a
+));
 const getLinks = () => load('links', DEFAULT_LINKS);
 
 const safeUrl = (u) => /^(https?:\/\/|mailto:|tel:)/i.test(u);
@@ -133,7 +141,7 @@ const mask = (k) => (k ? '••••' + String(k).slice(-4) : '');
 
 adm.get('/', dbAdminMiddleware, async (req, res) => {
   const [links, agents] = await Promise.all([getLinks(), getAgents()]);
-  res.json({ success: true, data: { links, icons: ICONS, providers: PROVIDERS, agents: agents.map((a) => ({ ...a, api_key: undefined, has_key: !!a.api_key, key_hint: mask(a.api_key) })) } });
+  res.json({ success: true, data: { links, icons: ICONS, providers: PROVIDERS, agents: agents.map((a) => ({ ...a, api_key: undefined, has_key: !!a.api_key, key_hint: a.key_from_env ? 'server default' : mask(a.api_key) })) } });
 });
 
 adm.put('/', dbAdminMiddleware, async (req, res) => {
@@ -152,9 +160,9 @@ adm.put('/', dbAdminMiddleware, async (req, res) => {
     }
     if (body.agents !== undefined) {
       if (!Array.isArray(body.agents)) return res.status(400).json({ success: false, message: 'agents must be a list' });
-      const old = await getAgents();
+      const old = await getRawAgents();
       const out = [];
-      for (const d of DEFAULT_AGENTS) {
+      for (const d of defaultAgents()) {
         const a = body.agents.find((x) => x && x.id === d.id), prev = old.find((x) => x.id === d.id);
         if (!a) { out.push(prev); continue; }
         const provider = PROVIDERS.includes(a.provider) ? a.provider : 'openai';
