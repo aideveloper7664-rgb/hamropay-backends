@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>HamroPay Admin</title>
+<style>
+:root{--bg:#f5f6fb;--card:#fff;--tx:#161a2b;--mu:#6b7287;--bd:#e5e8f1;--ac:#6d4aff;--ac2:#9b7bff;--acs:#efeaff;--ok:#0f9d6e;--oks:#e4f7ef;--er:#e5484d;--ers:#fdeceb;--wn:#c98500;--wns:#fff4d9;--side:#12142b;--r:14px;--sh:0 1px 2px rgba(20,24,50,.05),0 6px 20px -10px rgba(20,24,50,.12)}
+[data-theme=dark]{--bg:#0d0f1e;--card:#161930;--tx:#e9ebf7;--mu:#8e94b3;--bd:#262a48;--acs:#241f4d;--oks:#10302a;--ers:#3a1c1f;--wns:#38300f;--side:#090a16;--sh:none}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--ac);text-decoration:none}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:0 0 10px}h3{font-size:14px;margin:0}
+.mu{color:var(--mu)}.sp{flex:1}.b{font-weight:600}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--bd);background:var(--card);padding:7px 12px;border-radius:10px;cursor:pointer;font-weight:600;font-size:13px;white-space:nowrap}
+.btn:hover{border-color:var(--ac)}.btn:disabled{opacity:.5;cursor:default}
+.btn.pri{background:var(--ac);border-color:var(--ac);color:#fff}.btn.danger{background:var(--er);border-color:var(--er);color:#fff}
+.btn.ok{background:var(--ok);border-color:var(--ok);color:#fff}.btn.sm{padding:4px 9px;font-size:12px;border-radius:8px}.btn.ghost{background:transparent}
+input,select,textarea{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;width:100%;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acs)}
+textarea{min-height:80px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+label{display:block;margin:10px 0 4px;font-size:12px;font-weight:600;color:var(--mu)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:16px;box-shadow:var(--sh)}
+.grid{display:grid;gap:14px}.g4{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}.g2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.stat{position:relative;overflow:hidden}.stat .k{color:var(--mu);font-size:12px;font-weight:600}.stat .v{font-size:25px;font-weight:800;margin-top:4px;letter-spacing:-.02em}.stat .s{font-size:12px;color:var(--mu);margin-top:2px}
+.stat::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c,var(--ac))}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11px;font-weight:700;background:var(--wns);color:var(--wn)}
+.b-ok{background:var(--oks);color:var(--ok)}.b-er{background:var(--ers);color:var(--er)}.b-mu{background:var(--bd);color:var(--mu)}
+#app{display:flex;height:100%}
+#side{width:236px;flex:none;background:var(--side);color:#c5c9e6;display:flex;flex-direction:column;overflow-y:auto;padding:14px 10px}
+#side .logo{display:flex;gap:10px;align-items:center;color:#fff;font-weight:800;font-size:18px;padding:4px 8px 14px}
+.mark{width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,var(--ac),var(--ac2));display:grid;place-items:center;color:#fff}
+#side h4{margin:16px 10px 4px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#6c7196}
+#side a{display:flex;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:9px;color:inherit;font-weight:500}
+#side a:hover{background:rgba(255,255,255,.07);color:#fff}#side a.on{background:var(--ac);color:#fff}
+#side .n{background:var(--er);color:#fff;border-radius:99px;padding:0 7px;font-size:11px;font-weight:700}
+#mw{flex:1;min-width:0;display:flex;flex-direction:column}
+#top{display:flex;gap:10px;align-items:center;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--bd)}
+#main{flex:1;overflow:auto;padding:22px}
+#burger{display:none}
+.wrap{overflow:auto;border:1px solid var(--bd);border-radius:var(--r);background:var(--card);box-shadow:var(--sh)}
+table{border-collapse:collapse;width:100%}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--bd);white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+th{position:sticky;top:0;background:var(--card);font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--mu);cursor:pointer;user-select:none}
+tbody tr:hover{background:var(--acs)}tbody tr{cursor:pointer}
+td.act{cursor:default;overflow:visible}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px}
+.tab{padding:6px 13px;border-radius:99px;border:1px solid var(--bd);background:var(--card);cursor:pointer;font-weight:600;font-size:12px}
+.tab.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.ov{position:fixed;inset:0;background:rgba(10,12,30,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:14px}
+.modal{background:var(--card);border-radius:var(--r);padding:20px;width:min(520px,100%);max-height:92vh;overflow:auto;border:1px solid var(--bd)}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:var(--card);z-index:51;box-shadow:-10px 0 40px rgba(0,0,0,.25);display:flex;flex-direction:column;animation:sl .2s}
+@keyframes sl{from{transform:translateX(30px);opacity:0}}
+.drawer .hd,.drawer .ft{padding:14px 18px;display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--bd)}.drawer .ft{border-top:1px solid var(--bd);border-bottom:0}
+.drawer .bd{flex:1;overflow:auto;padding:6px 18px 18px}
+#toasts{position:fixed;right:14px;bottom:14px;display:grid;gap:8px;z-index:99}
+.toast{background:var(--tx);color:var(--bg);padding:10px 14px;border-radius:10px;max-width:340px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+.toast.ok{background:var(--ok);color:#fff}.toast.error{background:var(--er);color:#fff}.toast.warn{background:var(--wn);color:#fff}
+.err{color:var(--er);font-size:12px;margin-top:6px;min-height:16px}
+.bars{display:flex;align-items:flex-end;gap:5px;height:130px}.bars div{flex:1;background:linear-gradient(var(--ac2),var(--ac));border-radius:5px 5px 0 0;min-height:2px;position:relative}
+.bars div:hover::after{content:attr(data-t);position:absolute;bottom:100%;left:50%;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:2px 7px;border-radius:6px;font-size:11px;white-space:nowrap;margin-bottom:4px}
+.bl{display:flex;gap:5px;font-size:10px;color:var(--mu);margin-top:4px}.bl span{flex:1;text-align:center}
+.li{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--bd)}.li:last-child{border:0}
+.pbar{height:7px;background:var(--bd);border-radius:9px;overflow:hidden}.pbar i{display:block;height:100%;background:var(--ac)}
+.login{min-height:100%;display:grid;place-items:center;padding:20px}.login .card{width:min(400px,100%);padding:26px}
+@media(max-width:800px){#side{position:fixed;left:-250px;top:0;bottom:0;z-index:40;transition:left .2s}#side.open{left:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.5)}#burger{display:inline-block}#main{padding:14px}.g2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div id="root"></div><div id="toasts"></div>
+<script>
+const API_BASE='https://hamropay-backends-54xp.onrender.com';
+const $=s=>document.querySelector(s);
+let token=sessionStorage.getItem('hp_t')||'',admin=null,tables=[],stack=[],pendingN=0;
+const server=()=>{const s=localStorage.getItem('hp_srv');if(s)return s.replace(/\/+$/,'');return location.protocol.startsWith('http')&&!/^(file)/.test(location.protocol)&&location.pathname.indexOf('admin')>=0&&location.hostname!==''&&!/github|vercel/.test(location.hostname)?location.origin:API_BASE};
+function h(t,a,...c){const e=document.createElement(t);for(const k in a||{}){const v=a[k];if(v==null||v===false)continue;if(k==='class')e.className=v;else if(k==='value')e.value=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else if(v===true)e.setAttribute(k,'');else e.setAttribute(k,v)}
+ (function add(x){for(const y of x){if(y==null||y===false)continue;if(Array.isArray(y))add(y);else e.append(y.nodeType?y:document.createTextNode(String(y)))}})(c);return e}
+const inr=n=>'₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2});
+const num=n=>Number(n||0).toLocaleString('en-IN');
+const fdt=v=>{if(!v)return'—';const d=new Date(v);return isNaN(d)?String(v):d.toLocaleString('en-IN',{day:'2-digit',month:'short',year:'2-digit',hour:'2-digit',minute:'2-digit'})};
+const isTs=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:/.test(v);
+function toast(m,t){const e=h('div',{class:'toast '+(t||'')},m);$('#toasts').append(e);setTimeout(()=>e.remove(),t==='error'?6000:3200)}
+function copy(t){navigator.clipboard&&navigator.clipboard.writeText(t).then(()=>toast('Copied','ok'))}
+const stCls=s=>/ok|success|paid|complete|approved|active|true/i.test(s)?'b-ok':/fail|reject|cancel|expire|false|block/i.test(s)?'b-er':'badge';
+async function api(path,o={}){
+ const u=new URL(server()+path);
+ for(const[k,v]of Object.entries(o.query||{}))[].concat(v).forEach(x=>{if(x!==''&&x!=null)u.searchParams.append(k,x)});
+ const ac=new AbortController(),t=setTimeout(()=>ac.abort(),90000),w=setTimeout(()=>toast('Server jaag raha hai… 1 minute tak lag sakta hai','warn'),5000);
+ try{const r=await fetch(u,{method:o.method||'GET',signal:ac.signal,headers:{'Content-Type':'application/json',...(token&&!o.noauth?{Authorization:'Bearer '+token}:{})},body:o.body?JSON.stringify(o.body):undefined});
+  let j={};try{j=await r.json()}catch{}
+  if(r.status===401&&!o.noauth){logout('Session expire ho gaya');return{ok:false,message:'Session expired'}}
+  if(j.audit_warning)toast(j.audit_warning,'warn');
+  return{ok:r.ok&&j.success!==false,status:r.status,message:j.message||(r.ok?'':'HTTP '+r.status),data:j.data,total:j.total}}
+ catch(e){return{ok:false,message:e.name==='AbortError'?'Request timeout':'Network error — server URL check karo'}}
+ finally{clearTimeout(t);clearTimeout(w)}}
+/* ---------- modal / drawer ---------- */
+function closeTop(){const c=stack.pop();c&&c()}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeTop()});
+function modal(title,body,btns){const ov=h('div',{class:'ov'});const close=()=>{ov.remove();stack=stack.filter(x=>x!==close)};
+ ov.append(h('div',{class:'modal'},h('h2',null,title),body,h('div',{class:'row',style:'margin-top:14px;justify-content:flex-end'},btns?btns(close):[])));
+ ov.addEventListener('mousedown',e=>{if(e.target===ov)close()});document.body.append(ov);stack.push(close);return close}
+function confirmDlg(title,msg,{ok='Confirm',danger,match,note}={}){return new Promise(res=>{
+ const inp=match?h('input',{placeholder:'Type '+match,autocomplete:'off'}):null,nt=note?h('input',{placeholder:'Note (optional)'}):null;
+ const okb=h('button',{class:'btn '+(danger?'danger':'pri'),disabled:!!match},ok);let done=false;
+ const fin=v=>{if(!done){done=true;res(v===true?(nt?{note:nt.value}:true):false)}};
+ inp&&inp.addEventListener('input',()=>okb.disabled=inp.value!==match);
+ const close=modal(title,h('div',null,h('div',null,msg),match&&[h('label',null,'Type ',h('b',null,match),' to confirm'),inp],nt&&[h('label',null,'Note'),nt]),c=>[h('button',{class:'btn',onclick:()=>{c();fin(false)}},'Cancel'),okb]);
+ okb.onclick=()=>{close();fin(true)};
+ const t=setInterval(()=>{if(!document.body.contains(okb)){clearInterval(t);fin(false)}},300)})}
+function formModal(title,fields,submit,okText='Save'){const ins={},body=h('div');
+ fields.forEach(f=>{let i;if(f.type==='select')i=h('select',null,f.options.map(o=>h('option',{value:o,selected:String(o)===String(f.val)},o)));else i=h(f.type==='textarea'?'textarea':'input',{type:f.type==='textarea'?null:(f.type||'text'),value:f.val==null?'':f.val,placeholder:f.ph||'',autocomplete:'new-password'});
+  ins[f.k]=i;body.append(h('label',null,f.label),i);if(f.hint)body.append(h('div',{class:'mu',style:'font-size:12px'},f.hint))});
+ const msg=h('div',{class:'err'});body.append(msg);
+ modal(title,body,c=>{const b=h('button',{class:'btn pri'},okText);b.onclick=async()=>{b.disabled=true;msg.textContent='';const v={};for(const k in ins)v[k]=ins[k].value;const r=await submit(v);b.disabled=false;if(r===true)c();else if(r)msg.textContent=r};return[h('button',{class:'btn',onclick:c},'Cancel'),b]});
+ const f=body.querySelector('input,select,textarea');f&&f.focus()}
+function drawer(title,body,btns){const ov=h('div',{class:'ov',style:'justify-content:flex-end;padding:0'});const close=()=>{ov.remove();stack=stack.filter(x=>x!==close)};
+ const d=h('div',{class:'drawer'},h('div',{class:'hd'},h('h2',{style:'margin:0;flex:1'},title),h('button',{class:'btn sm',onclick:close},'✕')),h('div',{class:'bd'},body),h('div',{class:'ft'},btns?btns(close):[]));
+ ov.style.background='rgba(10,12,30,.45)';ov.addEventListener('mousedown',e=>{if(e.target===ov)close()});ov.append(d);document.body.append(ov);stack.push(close);return close}
+/* ---------- auth ---------- */
+function logout(msg){token='';admin=null;sessionStorage.clear();stack.slice().forEach(c=>c());stack=[];msg&&toast(msg,'warn');renderLogin()}
+function renderLogin(){const root=$('#root');root.textContent='';
+ const em=h('input',{type:'email',autocomplete:'username'}),pw=h('input',{type:'password',autocomplete:'current-password'}),sv=h('input',{value:server()}),err=h('div',{class:'err'}),btn=h('button',{class:'btn pri',style:'width:100%;margin-top:14px'},'Login');
+ async function go(){err.textContent='';btn.disabled=true;btn.textContent='Login ho raha hai…';localStorage.setItem('hp_srv',sv.value.trim()||API_BASE);
+  const r=await api('/admin/auth/login',{method:'POST',noauth:true,body:{email:em.value.trim(),password:pw.value}});pw.value='';btn.disabled=false;btn.textContent='Login';
+  if(!r.ok){err.textContent=r.message;return}token=r.data.token;admin=r.data.admin;sessionStorage.setItem('hp_t',token);start()}
+ [em,pw].forEach(i=>i.addEventListener('keydown',e=>{if(e.key==='Enter')go()}));btn.onclick=go;
+ root.append(h('div',{class:'login'},h('div',{class:'card'},h('div',{class:'row'},h('span',{class:'mark'},'H'),h('h1',null,'HamroPay Admin')),h('p',{class:'mu'},'Admin account se login karo'),
+  h('label',null,'Email'),em,h('label',null,'Password'),pw,h('details',{style:'margin-top:10px'},h('summary',{class:'mu'},'Advanced'),h('label',null,'Server URL'),sv),err,btn)));em.focus()}
+/* ---------- shell ---------- */
+const NAV=[['dashboard','Dashboard'],['merchants','Merchants'],['transactions','Transactions'],['withdrawals','Withdrawals'],['orders','Orders'],['billing_orders','Plan purchases'],['plans','Plans'],['promos','Promo codes'],['support','Support'],['settings','Settings'],['platform','Platform account'],['admins','Admins'],['audit','Audit log'],['account','My account']];
+async function start(){
+ if(!admin){const r=await api('/admin/auth/me');if(!r.ok)return renderLogin();admin=r.data}
+ const root=$('#root');root.textContent='';
+ const side=h('nav',{id:'side'},h('div',{class:'logo'},h('span',{class:'mark'},'H'),'HamroPay'));
+ const main=h('main',{id:'main'});
+ root.append(h('div',{id:'app'},side,h('div',{id:'mw'},h('header',{id:'top'},h('button',{class:'btn',id:'burger',onclick:()=>side.classList.toggle('open')},'☰'),h('span',{class:'mu',id:'crumb'}),h('div',{class:'sp'}),
+  h('button',{class:'btn sm',onclick:()=>{const d=document.documentElement.dataset.theme==='dark';document.documentElement.dataset.theme=d?'light':'dark';try{localStorage.setItem('hp_th',d?'light':'dark')}catch{}}},'◐ Theme'),
+  h('span',{class:'mu'},admin.email),h('button',{class:'btn sm',onclick:()=>logout()},'Logout')),main)));
+ side.append(...NAV.map(([k,l])=>h('a',{href:'#/'+k,'data-k':k},l,k==='withdrawals'?h('span',{class:'n',id:'wn',style:'display:none'}):null)));
+ side.append(h('h4',null,'Saari tables'));
+ const r=await api('/admin/data/tables');tables=r.ok?r.data:[];
+ tables.forEach(t=>side.append(h('a',{href:'#/table/'+t.table,'data-k':'table/'+t.table},t.table,h('span',{style:'opacity:.55;font-size:12px'},t.rows==null?'!':t.rows))));
+ side.addEventListener('click',e=>{if(e.target.closest('a'))side.classList.remove('open')});
+ refreshBadge();if(!location.hash||location.hash==='#/')location.hash='#/dashboard';route()}
+async function refreshBadge(){const r=await api('/admin/data/withdrawals',{query:{limit:1,filter:'status:eq:pending'}});const b=$('#wn');if(b&&r.ok){b.textContent=r.total;b.style.display=r.total?'inline':'none'}}
+window.addEventListener('hashchange',()=>{if(admin)route()});
+const VIEWS={};
+async function route(){const p=location.hash.replace(/^#\//,'').split('/');const key=p[0]==='table'?'table/'+p[1]:p[0];
+ document.querySelectorAll('#side a').forEach(a=>a.classList.toggle('on',a.dataset.k===key));
+ $('#crumb').textContent=(NAV.find(n=>n[0]===p[0])||[0,p[1]||''])[1];
+ const main=$('#main');main.textContent='';main.append(h('div',{class:'mu'},'Loading…'));
+ const box=h('div');
+ try{if(p[0]==='table')await tableView(box,p[1]);else if(VIEWS[p[0]])await VIEWS[p[0]](box);else box.append(h('div',null,'Page not found'))}catch(e){box.append(h('div',{class:'card err'},'Error: '+e.message))}
+ main.textContent='';main.append(box)}
+const reload=()=>route();
+/* ---------- generic table ---------- */
+const HIDE=/^(password|gmail_app_password|paytm_merchant_key)$/;
+const SEARCH={merchants:['email','name','business_name','phone'],transactions:['utr','order_id','payer_name','payer_upi'],withdrawals:['upi_id','bank_account','note'],orders:['id','order_id','customer_name','utr'],promo_codes:['code']};
+function cell(k,v){if(v==null||v==='')return h('span',{class:'mu'},'—');
+ if(typeof v==='boolean')return h('span',{class:'badge '+(v?'b-ok':'b-er')},v?'Yes':'No');
+ if(k==='status')return h('span',{class:stCls(v)+' badge'},v);
+ if(isTs(v))return fdt(v);
+ if(typeof v==='object')return h('span',{class:'mono mu'},JSON.stringify(v).slice(0,60));
+ if(typeof v==='number'&&/amount|balance|commission|price|fee|credit|volume/i.test(k))return inr(v);
+ if(/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(v))return h('span',{class:'mono',title:v},v.slice(0,8)+'…');
+ return String(v)}
+async function tableView(box,name,opt={}){
+ const meta=tables.find(t=>t.table===name);if(!meta&&!opt.force)throw new Error('Unknown table '+name);
+ const st={limit:25,offset:0,order:opt.order||'created_at',dir:'desc',q:'',filters:[...(opt.filters||[])],sel:null};
+ const cardBox=h('div'),info=h('span',{class:'mu'});
+ const qi=h('input',{placeholder:'Search…',style:'max-width:260px'});
+ let qt;qi.addEventListener('input',()=>{clearTimeout(qt);qt=setTimeout(()=>{st.q=qi.value;st.offset=0;load()},350)});
+ const fx=h('input',{placeholder:'filter  col:op:value  (e.g. status:eq:pending)',style:'max-width:300px'});
+ fx.addEventListener('keydown',e=>{if(e.key==='Enter'){st.filters=[...(opt.filters||[]),...fx.value.split(';').map(s=>s.trim()).filter(Boolean)];st.offset=0;load()}});
+ const tabs=opt.tabs?h('div',{class:'tabs'},opt.tabs.map(([l,f])=>h('span',{class:'tab'+(f===opt.tabs[0][1]?' on':''),onclick:e=>{tabs.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));e.target.classList.add('on');opt.filters=f?[f]:[];st.filters=[...opt.filters];st.offset=0;load()}},l))):null;
+ let rows=[];
+ async function load(){
+  const query={limit:st.limit,offset:st.offset,order:st.order,dir:st.dir,filter:st.filters};
+  if(st.q){const sc=SEARCH[name]||(rows[0]?Object.keys(rows[0]).filter(k=>typeof rows[0][k]==='string'&&!HIDE.test(k)&&!isTs(rows[0][k])).slice(0,5):['id']);query.q=st.q;query.search_cols=sc.join(',')}
+  const r=await api('/admin/data/'+name,{query});
+  if(!r.ok){cardBox.textContent='';cardBox.append(h('div',{class:'card err'},r.message));return}
+  rows=r.data;const total=r.total||0;
+  const cols=(opt.cols||(rows[0]?Object.keys(rows[0]):[])).filter(k=>!HIDE.test(k)).slice(0,opt.max||9);
+  const thead=h('tr',null,cols.map(c=>h('th',{onclick:()=>{if(st.order===c)st.dir=st.dir==='asc'?'desc':'asc';else{st.order=c;st.dir='desc'}load()}},c+(st.order===c?(st.dir==='asc'?' ▲':' ▼'):''))),opt.actions?h('th',null,'Actions'):null);
+  const tb=h('tbody',null,rows.map(r0=>h('tr',{onclick:e=>{if(e.target.closest('.act'))return;(opt.onRow||openRow)(name,r0,load)}},cols.map(c=>h('td',null,cell(c,r0[c]))),opt.actions?h('td',{class:'act'},opt.actions(r0,load)):null)));
+  info.textContent=total?`${st.offset+1}–${Math.min(total,st.offset+rows.length)} of ${num(total)}`:'No rows';
+  cardBox.textContent='';cardBox.append(h('div',{class:'wrap',style:'max-height:68vh'},h('table',null,h('thead',null,thead),tb)));
+  if(!rows.length)cardBox.append(h('div',{class:'mu',style:'padding:20px;text-align:center'},'Koi row nahi'));
+  cardBox.append(h('div',{class:'row',style:'margin-top:10px'},info,h('div',{class:'sp'}),
+   h('button',{class:'btn sm',disabled:st.offset<=0,onclick:()=>{st.offset=Math.max(0,st.offset-st.limit);load()}},'← Prev'),
+   h('button',{class:'btn sm',disabled:st.offset+st.limit>=total,onclick:()=>{st.offset+=st.limit;load()}},'Next →')))}
+ const ro=meta&&meta.readonly;
+ box.append(h('div',{class:'row',style:'margin-bottom:12px'},h('h1',null,opt.title||name),h('div',{class:'sp'}),qi,opt.noFilter?null:fx,
+  h('button',{class:'btn',onclick:()=>exportCsv(name,rows)},'⬇ CSV'),h('button',{class:'btn',onclick:load},'↻'),
+  ro||opt.noAdd?null:h('button',{class:'btn pri',onclick:()=>addRow(name,load)},'+ Add row')),tabs,cardBox);
+ await load()}
+function exportCsv(name,rows){if(!rows.length)return toast('Kuch export karne ko nahi','warn');const cols=Object.keys(rows[0]).filter(k=>!HIDE.test(k));
+ const esc=v=>{v=v==null?'':typeof v==='object'?JSON.stringify(v):String(v);return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+ const a=h('a',{href:URL.createObjectURL(new Blob([[cols.join(','),...rows.map(r=>cols.map(c=>esc(r[c])).join(','))].join('\n')],{type:'text/csv'})),download:name+'.csv'});a.click()}
+/* row editor */
+function fieldFor(k,v,ro){let el;
+ if(typeof v==='boolean'){el=h('select',null,h('option',{value:'true',selected:v},'true'),h('option',{value:'false',selected:!v},'false'));el._t='bool'}
+ else if(v!==null&&typeof v==='object'){el=h('textarea',null,JSON.stringify(v,null,2));el._t='json'}
+ else if(typeof v==='number'){el=h('input',{type:'number',step:'any',value:v});el._t='num'}
+ else{el=h('input',{value:v==null?'':v});el._t=v==null?'null':'str'}
+ if(ro)el.disabled=true;return el}
+function readField(el){const v=el.value;if(el._t==='bool')return v==='true';if(el._t==='json'){try{return JSON.parse(v)}catch{throw new Error('Invalid JSON')}}
+ if(el._t==='num')return v===''?null:Number(v);if(el._t==='null'&&v==='')return null;return v}
+function pkOf(r){return r.id!==undefined?'id':(['merchant_id','key','code','name'].find(k=>k in r)||'id')}
+function openRow(name,row,after,extra){
+ const meta=tables.find(t=>t.table===name),ro=meta&&meta.readonly,pk=pkOf(row),ins={},body=h('div');
+ Object.keys(row).forEach(k=>{const locked=ro||k===pk||k==='id'||k==='created_at'||HIDE.test(k);const el=fieldFor(k,row[k],locked);ins[k]=el;body.append(h('label',null,k+(locked&&!ro?'  (locked)':'')),el)});
+ if(extra)body.prepend(extra);
+ drawer(name+' · '+String(row[pk]).slice(0,18),body,close=>{const b=[];
+  if(!ro){b.push(h('button',{class:'btn danger',onclick:async()=>{if(!await confirmDlg('Delete row','Ye row permanently delete hogi. Undo nahi hoga.',{danger:true,ok:'Delete',match:'DELETE'}))return;
+   const r=await api(`/admin/data/${name}/${encodeURIComponent(row[pk])}`,{method:'DELETE',query:{confirm:'yes',pk}});if(!r.ok)return toast(r.message,'error');toast('Deleted','ok');close();after&&after()}},'Delete'));
+   b.push(h('div',{class:'sp'}));
+   b.push(h('button',{class:'btn pri',onclick:async()=>{const patch={};try{for(const k in ins){if(ins[k].disabled)continue;const v=readField(ins[k]);if(JSON.stringify(v)!==JSON.stringify(row[k]??null))patch[k]=v}}catch(e){return toast(e.message,'error')}
+    if(!Object.keys(patch).length)return toast('Kuch badla nahi','warn');
+    const r=await api(`/admin/data/${name}/${encodeURIComponent(row[pk])}`,{method:'PATCH',query:{pk},body:patch});if(!r.ok)return toast(r.message,'error');toast('Saved: '+(r.changed||Object.keys(patch)).join(', '),'ok');close();after&&after()}},'Save changes'))}
+  b.push(h('button',{class:'btn',onclick:()=>copy(JSON.stringify(row,null,2))},'Copy JSON'));return b})}
+async function addRow(name,after){
+ const r=await api('/admin/data/'+name,{query:{limit:1}});const sample=r.ok&&r.data[0]?Object.keys(r.data[0]).filter(k=>!HIDE.test(k)&&!['id','created_at','updated_at'].includes(k)):[];
+ const ta=h('textarea',{style:'min-height:220px'});ta.value=JSON.stringify(Object.fromEntries(sample.map(k=>[k,null])),null,2);
+ modal('Add row · '+name,h('div',null,h('div',{class:'mu'},'JSON me values bharo (null wale hata do). id/created_at DB khud banata hai.'),ta,h('div',{class:'err',id:'ae'})),c=>[h('button',{class:'btn',onclick:c},'Cancel'),h('button',{class:'btn pri',onclick:async()=>{let b;try{b=JSON.parse(ta.value)}catch{return $('#ae').textContent='Invalid JSON'}
+  Object.keys(b).forEach(k=>b[k]===null&&delete b[k]);const x=await api('/admin/data/'+name,{method:'POST',body:b});if(!x.ok)return $('#ae').textContent=x.message;toast('Added','ok');c();after&&after()}},'Create')])}
+/* ---------- dashboard ---------- */
+VIEWS.dashboard=async box=>{
+ const [st,tx,wd,au,mc,or]=await Promise.all([api('/admin/stats'),api('/admin/data/transactions',{query:{limit:200,order:'created_at',dir:'desc'}}),
+  api('/admin/data/withdrawals',{query:{limit:6,filter:'status:eq:pending',order:'created_at',dir:'desc'}}),api('/admin/data/admin_audit_log',{query:{limit:6}}),
+  api('/admin/data/merchants',{query:{limit:6,order:'created_at',dir:'desc'}}),api('/admin/data/merchant_plans',{query:{limit:200}})]);
+ const s=st.data||{},T=tx.data||[];
+ const act=o=>(or.data||[]).filter(p=>p.plan_name&&p.plan_name!=='FREE'&&p.expires_at&&new Date(p.expires_at)>Date.now()).length;
+ const stat=(k,v,sub,c)=>h('div',{class:'card stat',style:'--c:'+c},h('div',{class:'k'},k),h('div',{class:'v'},v),sub&&h('div',{class:'s'},sub));
+ box.append(h('div',{class:'row',style:'margin-bottom:14px'},h('h1',null,'Dashboard'),h('div',{class:'sp'}),h('button',{class:'btn',onclick:reload},'↻ Refresh')));
+ box.append(h('div',{class:'grid g4'},stat('Merchants',num(s.total_merchants),'total accounts','#6d4aff'),stat('Total volume',inr(s.total_volume),num(s.total_transactions)+' transactions','#0f9d6e'),
+  stat('Commission earned',inr(s.total_commission),'platform revenue','#e8a100'),stat('Pending withdrawals',inr(s.pending_withdrawals),(wd.total||0)+' requests','#e5484d'),
+  stat('Paid plan users',num(act()),'active paid plans','#3b9cff'),stat('Tables',tables.length,'sab manage ho sakti hain','#9b7bff')));
+ // 14-day chart
+ const days=[];for(let i=13;i>=0;i--){const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-i);days.push({d,v:0,c:0})}
+ T.forEach(t=>{const d=new Date(t.created_at);d.setHours(0,0,0,0);const x=days.find(y=>+y.d===+d);if(x){x.v+=Number(t.amount||0);x.c++}});
+ const mx=Math.max(1,...days.map(x=>x.v));
+ const statusC={};T.forEach(t=>{const k=String(t.status||'unknown');statusC[k]=(statusC[k]||0)+1});
+ box.append(h('div',{class:'grid g2',style:'margin-top:14px'},
+  h('div',{class:'card'},h('h3',null,'Volume · last 14 days'),h('div',{class:'mu',style:'font-size:12px;margin-bottom:8px'},'(latest 200 transactions ke basis par)'),
+   h('div',{class:'bars'},days.map(x=>h('div',{style:`height:${Math.max(2,x.v/mx*100)}%`,'data-t':`${x.d.getDate()}/${x.d.getMonth()+1}: ${inr(x.v)} · ${x.c} txn`}))),h('div',{class:'bl'},days.map(x=>h('span',null,x.d.getDate())))),
+  h('div',{class:'card'},h('h3',null,'Transactions by status'),Object.keys(statusC).length?Object.entries(statusC).sort((a,b)=>b[1]-a[1]).map(([k,v])=>h('div',{style:'margin-top:10px'},h('div',{class:'row'},h('span',{class:stCls(k)+' badge'},k),h('div',{class:'sp'}),h('b',null,v)),h('div',{class:'pbar',style:'margin-top:4px'},h('i',{style:`width:${v/T.length*100}%`})))):h('div',{class:'mu'},'Abhi data nahi'))));
+ const wlist=h('div');(wd.data||[]).forEach(w=>wlist.append(h('div',{class:'li'},h('div',{class:'sp'},h('b',null,inr(w.amount)),h('div',{class:'mu',style:'font-size:12px'},(w.upi_id||w.bank_account||'')+' · '+fdt(w.created_at))),
+  h('button',{class:'btn sm ok',onclick:()=>wAction(w,'approve')},'Approve'),h('button',{class:'btn sm danger',onclick:()=>wAction(w,'reject')},'Reject'))));
+ if(!(wd.data||[]).length)wlist.append(h('div',{class:'mu'},'Koi pending withdrawal nahi ✓'));
+ box.append(h('div',{class:'grid g2',style:'margin-top:14px'},
+  h('div',{class:'card'},h('div',{class:'row'},h('h3',{class:'sp'},'Pending withdrawals'),h('a',{href:'#/withdrawals'},'Sab dekho')),wlist),
+  h('div',{class:'card'},h('div',{class:'row'},h('h3',{class:'sp'},'Recent transactions'),h('a',{href:'#/transactions'},'Sab dekho')),
+   T.slice(0,6).map(t=>h('div',{class:'li'},h('div',{class:'sp'},h('b',null,inr(t.amount)),h('div',{class:'mu',style:'font-size:12px'},fdt(t.created_at))),h('span',{class:stCls(t.status)+' badge'},t.status||''))))));
+ box.append(h('div',{class:'grid g2',style:'margin-top:14px'},
+  h('div',{class:'card'},h('div',{class:'row'},h('h3',{class:'sp'},'New merchants'),h('a',{href:'#/merchants'},'Sab dekho')),(mc.data||[]).map(m=>h('div',{class:'li'},h('div',{class:'sp'},h('b',null,m.name||m.business_name||m.email),h('div',{class:'mu',style:'font-size:12px'},m.email+' · '+fdt(m.created_at))),h('span',{class:'badge '+(m.is_active===false?'b-er':'b-ok')},m.is_active===false?'Blocked':'Active')))),
+  h('div',{class:'card'},h('div',{class:'row'},h('h3',{class:'sp'},'Recent admin activity'),h('a',{href:'#/audit'},'Sab dekho')),
+   (au.data||[]).map(a=>h('div',{class:'li'},h('div',{class:'sp'},h('b',null,String(a.action).replace(/_/g,' ')+(a.table_name?' · '+a.table_name:'')),h('div',{class:'mu',style:'font-size:12px'},(a.admin_email||'')+' · '+fdt(a.created_at))))))));
+ box.append(h('div',{class:'row',style:'margin-top:14px'},[['Merchants','#/merchants'],['Plans edit','#/plans'],['Settings','#/settings'],['Promo','#/promos'],['Platform account','#/platform']].map(([l,u])=>h('a',{class:'btn',href:u},l))))};
+async function wAction(w,kind,after){const r=await confirmDlg((kind==='approve'?'Approve':'Reject')+' withdrawal',`${inr(w.amount)} — `+(kind==='approve'?'payout complete mark hoga.':'merchant ke wallet me paisa wapas jayega.'),{ok:kind==='approve'?'Approve':'Reject & refund',danger:kind==='reject',note:true});
+ if(!r)return;const x=await api(`/admin/withdrawals/${w.id}/${kind}`,{method:'PATCH',body:{note:r.note||undefined}});
+ if(!x.ok)return toast(x.message,'error');toast(x.message,'ok');refreshBadge();(after||reload)()}
+/* ---------- merchants ---------- */
+VIEWS.merchants=box=>tableView(box,'merchants',{cols:['email','name','business_name','phone','is_active','created_at'],onRow:(n,r,l)=>merchantDetail(r,l),
+ tabs:[['All',''],['Active','is_active:eq:true'],['Blocked','is_active:eq:false']],
+ actions:(m,l)=>h('div',{class:'row',style:'flex-wrap:nowrap'},
+  h('button',{class:'btn sm',onclick:async()=>{const r=await api(`/admin/merchants/${m.id}/toggle`,{method:'PATCH'});r.ok?(toast(m.is_active===false?'Unblocked':'Blocked','ok'),l()):toast(r.message,'error')}},m.is_active===false?'Unblock':'Block'),
+  h('button',{class:'btn sm',onclick:()=>merchantDetail(m,l)},'Open'))});
+async function merchantDetail(m,after){
+ const f=t=>api('/admin/data/'+t,{query:{limit:20,filter:'merchant_id:eq:'+m.id,order:'created_at'}});
+ const [w,pl,tx,wd,ca,lk]=await Promise.all([f('wallets'),f('merchant_plans'),f('transactions'),f('withdrawals'),f('cashier_accounts'),f('payment_links')]);
+ const wal=(w.data||[])[0],plan=(pl.data||[])[0];
+ const sec=(t,d,cols)=>h('div',{style:'margin-top:16px'},h('h3',null,t+' ('+(d.total??(d.data||[]).length)+')'),(d.data||[]).length?h('div',{class:'wrap',style:'margin-top:6px;max-height:200px'},h('table',null,h('tbody',null,d.data.map(r=>h('tr',null,cols.map(c=>h('td',null,cell(c,r[c])))))))):h('div',{class:'mu'},'Kuch nahi'));
+ const head=h('div',null,h('div',{class:'row',style:'margin:12px 0'},h('span',{class:'badge '+(m.is_active===false?'b-er':'b-ok')},m.is_active===false?'Blocked':'Active'),h('span',{class:'mu'},m.email)),
+  h('div',{class:'grid',style:'grid-template-columns:1fr 1fr'},h('div',{class:'card'},h('div',{class:'mu'},'Wallet balance'),h('b',{style:'font-size:20px'},inr(wal&&wal.balance))),h('div',{class:'card'},h('div',{class:'mu'},'Plan'),h('b',{style:'font-size:20px'},plan?plan.plan_name:'FREE'),plan&&plan.expires_at?h('div',{class:'mu',style:'font-size:12px'},'till '+fdt(plan.expires_at)):null)),
+  h('div',{class:'row',style:'margin-top:12px'},
+   wal?h('button',{class:'btn sm',onclick:()=>openRow('wallets',wal,()=>merchantDetail(m,after))},'Wallet edit'):null,
+   plan?h('button',{class:'btn sm',onclick:()=>openRow('merchant_plans',plan,()=>merchantDetail(m,after))},'Plan edit'):h('button',{class:'btn sm',onclick:()=>formModal('Plan do',[{k:'plan_name',label:'Plan',type:'select',options:['BASIC','PRO','ULTRA'],val:'BASIC'},{k:'days',label:'Days',type:'number',val:30}],async v=>{const r=await api('/admin/data/merchant_plans',{method:'POST',body:{merchant_id:m.id,plan_name:v.plan_name,expires_at:new Date(Date.now()+v.days*864e5).toISOString()}});if(!r.ok)return r.message;toast('Plan diya','ok');merchantDetail(m,after);return true},'Give plan')},'Plan do'),
+   h('button',{class:'btn sm',onclick:()=>formModal('Password reset',[{k:'p',label:'New password (min 8)',type:'password'}],async v=>{const r=await api(`/admin/data/merchants/${m.id}/reset-password`,{method:'POST',body:{new_password:v.p}});if(!r.ok)return r.message;toast('Password reset','ok');return true},'Reset')},'Reset password')),
+  sec('Transactions',tx,['amount','status','utr','created_at']),sec('Withdrawals',wd,['amount','status','created_at']),sec('Cashier accounts',ca,['type','upi_id','is_active']),sec('Payment links',lk,['title','amount','created_at']));
+ drawer(m.name||m.business_name||m.email,h('div',null,head),close=>[
+  h('button',{class:'btn danger',onclick:async()=>{if(!await confirmDlg('Merchant delete','Merchant aur uska related data delete ho sakta hai. Undo nahi hoga.',{danger:true,ok:'Delete',match:'DELETE'}))return;const r=await api('/admin/data/merchants/'+m.id,{method:'DELETE',query:{confirm:'yes'}});if(!r.ok)return toast(r.message,'error');toast('Deleted','ok');close();after&&after()}},'Delete'),h('div',{class:'sp'}),
+  h('button',{class:'btn',onclick:()=>{close();openRow('merchants',m,after)}},'Edit all fields'),
+  h('button',{class:'btn '+(m.is_active===false?'ok':'danger'),onclick:async()=>{const r=await api(`/admin/merchants/${m.id}/toggle`,{method:'PATCH'});if(!r.ok)return toast(r.message,'error');toast('Updated','ok');close();after&&after()}},m.is_active===false?'Unblock':'Block')]);}
+/* ---------- transactions / orders ---------- */
+VIEWS.transactions=box=>tableView(box,'transactions',{title:'Transactions',cols:['created_at','amount','commission','net_amount','status','utr','merchant_id'],tabs:[['All',''],['Success','status:eq:success'],['Pending','status:eq:pending'],['Failed','status:eq:failed']]});
+VIEWS.orders=box=>tableView(box,'orders',{title:'Orders',tabs:[['All',''],['Paid','status:eq:paid'],['Pending','status:eq:pending'],['Expired','status:eq:expired']]});
+VIEWS.billing_orders=box=>tableView(box,'billing_orders',{title:'Plan purchases'});
+VIEWS.audit=box=>tableView(box,'admin_audit_log',{title:'Audit log',cols:['created_at','admin_email','action','table_name','row_id','ip'],noAdd:true,onRow:(n,r)=>drawer('Audit entry',h('div',null,['before_data','after_data'].map(k=>h('div',null,h('label',null,k),h('textarea',{readonly:true,style:'min-height:180px'},JSON.stringify(r[k],null,2))))))});
+VIEWS.withdrawals=box=>tableView(box,'withdrawals',{title:'Withdrawals',tabs:[['Pending','status:eq:pending'],['Approved','status:eq:approved'],['Rejected','status:eq:rejected'],['All','']],opt:0,noAdd:true,filters:[],
+ actions:(w,l)=>w.status==='pending'?h('div',{class:'row',style:'flex-wrap:nowrap'},h('button',{class:'btn sm ok',onclick:()=>wAction(w,'approve',l)},'Approve'),h('button',{class:'btn sm danger',onclick:()=>wAction(w,'reject',l)},'Reject')):h('span',{class:'mu'},'—')});
+/* ---------- plans ---------- */
+VIEWS.plans=async box=>{const r=await api('/admin/plans');if(!r.ok)throw new Error(r.message);
+ box.append(h('div',{class:'row',style:'margin-bottom:12px'},h('h1',null,'Plans'),h('span',{class:'mu'},'Price, limits aur features yahin se badlo')));
+ const g=h('div',{class:'grid g4'});box.append(g);
+ r.data.forEach(p=>g.append(h('div',{class:'card'},h('div',{class:'row'},h('h2',{style:'margin:0',class:'sp'},p.name),p.customised_fields.length?h('span',{class:'badge'},'edited'):null),
+  h('div',{class:'v',style:'font-size:24px;font-weight:800;margin:6px 0'},p.price?inr(p.price):'Free'),
+  [['Commission',p.commission+'%'],['Max amount',p.max_amount==null?'Unlimited':inr(p.max_amount)],['Backup days',p.backup_days??'—']].map(([k,v])=>h('div',{class:'row mu'},k,h('div',{class:'sp'}),h('b',{style:'color:var(--tx)'},v))),
+  h('button',{class:'btn pri',style:'margin-top:12px;width:100%',onclick:()=>editPlan(p)},'Edit plan'))))};
+function editPlan(p){const keys=Object.keys(p.defaults).filter(k=>!['name','rank','accounts','features','label','tagline','color'].includes(k)&&['number','boolean'].includes(typeof p.defaults[k])||p.defaults[k]===null&&k!=='name');
+ const ins={},body=h('div');keys.forEach(k=>{const v=p[k],bool=typeof p.defaults[k]==='boolean';const el=bool?h('select',null,h('option',{value:'true',selected:v===true},'true'),h('option',{value:'false',selected:v===false},'false')):h('input',{type:'number',step:'any',value:v==null?'':v,placeholder:'blank = unlimited'});el._b=bool;ins[k]=el;body.append(h('label',null,k+(p.customised_fields.includes(k)?' ✎':'')),el)});
+ const acc={};body.append(h('label',{style:'margin-top:16px'},'Accounts allowed'));['fampay','paytm_mid','amazon'].forEach(t=>{acc[t]=h('input',{type:'number',value:(p.accounts||{})[t]??0});body.append(h('label',null,t),acc[t])});
+ modal('Edit '+p.name,body,c=>[h('button',{class:'btn',onclick:async()=>{if(!await confirmDlg('Reset '+p.name,'Saare custom changes hat kar default wapas.',{danger:true,ok:'Reset'}))return;const r=await api('/admin/plans/'+p.name,{method:'DELETE'});r.ok?(toast(r.message,'ok'),c(),reload()):toast(r.message,'error')}},'Reset default'),
+  h('button',{class:'btn pri',onclick:async()=>{const b={};for(const k in ins){const el=ins[k];const v=el._b?el.value==='true':(el.value===''?null:Number(el.value));if(v!==p[k])b[k]=v}
+   const a={};for(const t in acc){const v=Number(acc[t].value);if(v!==(p.accounts||{})[t])a[t]=v}if(Object.keys(a).length)b.accounts=a;
+   if(!Object.keys(b).length)return toast('Kuch badla nahi','warn');const r=await api('/admin/plans/'+p.name,{method:'PUT',body:b});if(!r.ok)return toast(r.message,'error');toast(r.message,'ok');c();reload()}},'Save')])}
+/* ---------- settings ---------- */
+VIEWS.settings=async box=>{const r=await api('/admin/settings');if(!r.ok)throw new Error(r.message);
+ box.append(h('h1',{style:'margin-bottom:12px'},'Platform settings'));
+ box.append(h('div',{class:'wrap'},h('table',null,h('thead',null,h('tr',null,['Setting','Value','Default','',''].map(x=>h('th',null,x)))),h('tbody',null,r.data.map(s=>h('tr',{style:'cursor:default'},h('td',null,h('b',null,s.label||s.key),h('div',{class:'mono mu'},s.key)),h('td',null,h('b',null,String(s.value)),s.customised?h('span',{class:'badge',style:'margin-left:6px'},'custom'):null),h('td',{class:'mu'},String(s.default)),
+  h('td',null,h('button',{class:'btn sm pri',onclick:()=>formModal('Edit '+s.key,[{k:'v',label:s.label||s.key,val:s.value}],async v=>{let val=v.v;if(val!==''&&!isNaN(Number(val)))val=Number(val);else if(val==='true'||val==='false')val=val==='true';const x=await api('/admin/settings/'+s.key,{method:'PUT',body:{value:val}});if(!x.ok)return x.message;toast(x.message,'ok');reload();return true})},'Edit')),
+  h('td',null,s.customised?h('button',{class:'btn sm',onclick:async()=>{const x=await api('/admin/settings/'+s.key,{method:'DELETE'});x.ok?(toast(x.message,'ok'),reload()):toast(x.message,'error')}},'Reset'):null)))))))};
+/* ---------- support ---------- */
+VIEWS.support=async box=>{const r=await api('/admin/support');if(!r.ok)throw new Error(r.message);
+ const D=r.data,links=D.links.map(l=>({...l})),agents=D.agents.map(a=>({...a,api_key:''}));
+ const inp=(o,k,ph,type)=>h('input',{value:o[k]==null?'':o[k],placeholder:ph||'',type:type||'text',autocomplete:'new-password',oninput:e=>{o[k]=e.target.value}});
+ const sel=(o,k,opts)=>h('select',{onchange:e=>{o[k]=e.target.value}},opts.map(x=>h('option',{value:x,selected:o[k]===x},x)));
+ const chk=(o,k,t)=>h('label',{style:'display:flex;gap:8px;align-items:center;margin:8px 0'},h('input',{type:'checkbox',checked:!!o[k],style:'width:auto',onchange:e=>{o[k]=e.target.checked}}),t);
+ const lbox=h('div');
+ function drawLinks(){lbox.textContent='';links.forEach((l,i)=>lbox.append(h('div',{class:'card',style:'padding:12px;margin-bottom:10px'},
+  h('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px'},
+   h('div',null,h('label',null,'Name'),inp(l,'label','Telegram')),h('div',null,h('label',null,'Icon'),sel(l,'icon',D.icons)),
+   h('div',{style:'grid-column:span 2'},h('label',null,'Link (https://…, mailto:, tel:)'),inp(l,'url','https://t.me/yourchannel')),
+   h('div',{style:'grid-column:1/-1'},h('label',null,'Short text'),inp(l,'desc','Join our channel'))),
+  h('div',{style:'display:flex;gap:10px;align-items:center;justify-content:space-between'},chk(l,'enabled','Show to users'),
+   h('div',null,h('button',{class:'btn sm',disabled:i===0,onclick:()=>{links.splice(i-1,0,links.splice(i,1)[0]);drawLinks()}},'↑'),' ',h('button',{class:'btn sm',onclick:()=>{links.splice(i,1);drawLinks()}},'Delete'))))))}
+ drawLinks();
+ const abox=agents.map(a=>{const tst=h('div',{class:'mu',style:'font-size:12.5px;margin-top:6px'});
+  return h('div',{class:'card',style:'padding:14px;margin-bottom:12px'},h('h3',{style:'margin:0 0 8px'},'Agent '+a.id.toUpperCase()),
+  h('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px'},
+   h('div',null,h('label',null,'Display name'),inp(a,'name')),h('div',null,h('label',null,'Tagline'),inp(a,'tagline','Payments & API help')),
+   h('div',null,h('label',null,'Provider'),sel(a,'provider',D.providers),h('div',{class:'mu',style:'font-size:11.5px'},'openai = OpenAI / Groq / OpenRouter / DeepSeek (any OpenAI-compatible)')),
+   h('div',null,h('label',null,'Model'),inp(a,'model','gpt-4o-mini / claude-sonnet-4-5 / gemini-2.0-flash')),
+   h('div',null,h('label',null,'Base URL (only for openai-type)'),inp(a,'base_url','https://api.openai.com/v1')),
+   h('div',null,h('label',null,'API key '+(a.has_key?'(saved '+a.key_hint+' — leave empty to keep)':'')),inp(a,'api_key',a.has_key?'••••••••':'paste key','password'))),
+  h('label',null,'Instructions (system prompt) — tell the AI about HamroPay, plans, fees, support rules'),
+  h('textarea',{rows:5,oninput:e=>{a.system_prompt=e.target.value}},a.system_prompt||''),
+  chk(a,'enabled','Enabled (users can chat)'),
+  h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'},
+   h('button',{class:'btn sm',onclick:async()=>{if(!a.has_key&&!a.api_key)return toast('Pehle key daalo aur Save karo','warn');tst.textContent='Testing…';const x=await api('/admin/support/test',{method:'POST',body:{agent:a.id}});tst.textContent=x.ok?'✅ '+(x.data&&x.data.reply||'Working'):'❌ '+x.message}},'Test (saved settings)'),
+   h('a',{class:'btn sm',target:'_blank',href:server()+'/support-chat?agent='+a.id},'Open chat page ↗'),
+   a.has_key?h('button',{class:'btn sm',onclick:()=>{a.clear_key=true;a.enabled=false;toast('Key save pe hat jayegi','warn')}},'Remove key'):null),tst)});
+ const save=h('button',{class:'btn pri'},'Save support settings');
+ save.onclick=async()=>{save.disabled=true;const x=await api('/admin/support',{method:'PUT',body:{links,agents}});save.disabled=false;x.ok?(toast(x.message,'ok'),reload()):toast(x.message,'error')};
+ box.append(h('h1',{style:'margin-bottom:4px'},'Support'),h('p',{class:'mu',style:'margin:0 0 14px'},'User ke Support page pe yahi links aur AI agents dikhte hain. Change karke Save dabao — turant live.'),
+  h('h2',null,'Support links'),lbox,h('button',{class:'btn sm',style:'margin-bottom:18px',onclick:()=>{links.push({id:'',label:'',desc:'',icon:'link',url:'',enabled:true});drawLinks()}},'+ Add link'),
+  h('h2',null,'AI agents (open in a separate tab)'),...abox,save)};
+/* ---------- promos ---------- */
+VIEWS.promos=box=>tableView(box,'promo_codes',{title:'Promo codes',cols:['code','type','value','usage_limit','used_count','expires_at','is_active'],noAdd:true,
+ actions:(p,l)=>h('button',{class:'btn sm',onclick:async()=>{const r=await api(`/api/promo/admin/${p.id}/toggle`,{method:'PATCH'});r.ok?(toast('Updated','ok'),l()):toast(r.message,'error')}},p.is_active?'Disable':'Enable')}).then(()=>{
+ const t=box.querySelector('.row');t&&t.insertBefore(h('button',{class:'btn pri',onclick:()=>formModal('New promo code',[{k:'code',label:'Code'},{k:'type',label:'Type',type:'select',options:['cash','credit','bonus','plan_discount','percent'],val:'cash'},{k:'value',label:'Value',type:'number'},{k:'usage_limit',label:'Usage limit (-1 = unlimited)',type:'number',val:1},{k:'expires_at',label:'Expires (optional)',type:'datetime-local'}],async v=>{
+  const r=await api('/api/promo/admin/create',{method:'POST',body:{code:v.code,type:v.type,value:Number(v.value),usage_limit:Number(v.usage_limit),expires_at:v.expires_at?new Date(v.expires_at).toISOString():null}});if(!r.ok)return r.message;toast('Created','ok');reload();return true},'Create')},'+ New code'),t.children[t.children.length-1])});
+/* ---------- platform account ---------- */
+VIEWS.platform=async box=>{const r=await api('/admin/platform-account');const a=r.data;
+ box.append(h('h1',{style:'margin-bottom:12px'},'Platform payment account'));
+ box.append(h('div',{class:'card',style:'max-width:520px'},h('div',{class:'mu'},'Merchants plan/credits ka payment isi UPI par karte hain.'),
+  a?h('div',{style:'margin:12px 0'},h('div',null,h('b',null,a.upi_id)),h('div',{class:'mu'},a.gmail_email)):h('div',{class:'err'},'Account set nahi hai'),
+  h('button',{class:'btn pri',onclick:()=>formModal('Platform account',[{k:'upi_id',label:'UPI ID',val:a&&a.upi_id},{k:'name',label:'Name',val:a&&a.name||'HamroPay'},{k:'gmail_email',label:'Gmail',val:a&&a.gmail_email},{k:'gmail_app_password',label:'Gmail App Password',type:'password',hint:a?'Khali chhodo to purana rahega':'Zaroori hai'}],async v=>{const x=await api('/admin/platform-account',{method:'PUT',body:v});if(!x.ok)return x.message;toast(x.message,'ok');reload();return true})},a?'Edit account':'Set account')))};
+/* ---------- admins ---------- */
+VIEWS.admins=async box=>{
+ const r=await api('/admin/admins');if(!r.ok)throw new Error(r.message);
+ const newAdmin=()=>formModal('New admin',[{k:'name',label:'Name'},{k:'email',label:'Email',type:'email'},{k:'password',label:'Password (min 10)',type:'password'}],async v=>{const x=await api('/admin/admins',{method:'POST',body:v});if(!x.ok)return x.message;toast('Admin bana','ok');reload();return true});
+ const setPw=a=>formModal('New password · '+a.email,[{k:'password',label:'Password (min 10)',type:'password'}],async v=>{const x=await api('/admin/admins/'+a.id,{method:'PATCH',body:{password:v.password}});if(!x.ok)return x.message;toast('Password badla','ok');return true});
+ const toggle=async a=>{const x=await api('/admin/admins/'+a.id,{method:'PATCH',body:{is_active:!a.is_active}});x.ok?reload():toast(x.message,'error')};
+ box.append(h('div',{class:'row',style:'margin-bottom:12px'},h('h1',null,'Admins'),h('div',{class:'sp'}),h('button',{class:'btn pri',onclick:newAdmin},'+ New admin')));
+ const rows=r.data.map(a=>{
+  const btns=h('div',{class:'row',style:'flex-wrap:nowrap'});
+  if(a.id!==admin.id)btns.append(h('button',{class:'btn sm',onclick:()=>toggle(a)},a.is_active?'Disable':'Enable'));
+  btns.append(h('button',{class:'btn sm',onclick:()=>setPw(a)},'Password'));
+  return h('tr',{style:'cursor:default'},h('td',null,a.email),h('td',null,a.name||'—'),h('td',null,h('span',{class:'badge '+(a.is_active?'b-ok':'b-er')},a.is_active?'Active':'Disabled')),h('td',null,fdt(a.last_login_at)),h('td',{class:'act'},btns))});
+ box.append(h('div',{class:'wrap'},h('table',null,h('thead',null,h('tr',null,['Email','Name','Status','Last login',''].map(x=>h('th',null,x)))),h('tbody',null,rows))))};
+VIEWS.account=async box=>{box.append(h('h1',{style:'margin-bottom:12px'},'My account'),h('div',{class:'card',style:'max-width:460px'},h('div',null,h('b',null,admin.email)),h('div',{class:'mu',style:'margin-bottom:12px'},'Role: admin'),
+ h('button',{class:'btn pri',onclick:()=>formModal('Change password',[{k:'current_password',label:'Current password',type:'password'},{k:'new_password',label:'New password (min 10)',type:'password'}],async v=>{const x=await api('/admin/auth/change-password',{method:'POST',body:v});if(!x.ok)return x.message;toast('Password badal gaya','ok');return true})},'Change password'),
+ h('div',{style:'margin-top:14px'},h('label',null,'Server URL'),h('div',{class:'mono'},server()))))};
+try{if(localStorage.getItem('hp_th')==='dark')document.documentElement.dataset.theme='dark'}catch{}
+token?start():renderLogin();
+</script>
+</body>
+</html>

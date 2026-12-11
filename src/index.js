@@ -48,6 +48,8 @@ app.use('/api/store', require('./routes/store'));
 app.use('/api/promo', require('./routes/promo'));
 app.use('/api/customize', require('./routes/customize'));
 app.use('/api/backup', require('./routes/backup'));
+app.use('/api/support', require('./routes/support').pub);   // support links + AI agents (config from admin panel)
+app.use('/admin/support', require('./routes/support').adm);
 
 // Developer documentation + checkout widget (static files, src/static/)
 const STATIC_DIR = path.join(__dirname, 'static');
@@ -67,6 +69,7 @@ app.get('/docs', (req, res, next) => {
 app.get('/docs.js', sendStatic('docs.js', 'application/javascript; charset=utf-8'));
 app.get('/hamropay-pay.js', sendStatic('hamropay-pay.js', 'application/javascript; charset=utf-8'));
 app.get('/email-logo.png', sendStatic('pdf-logo.png', 'image/png'));   // OTP email logo
+app.get(['/support-chat', '/support-chat/'], sendStatic('support-chat.html', 'text/html; charset=utf-8'));   // AI support chat (opens in a new tab)
 app.get(['/admin-panel', '/admin-panel/'], sendStatic('admin.html', 'text/html; charset=utf-8'));   // admin dashboard (login needs a DB admin account)
 
 // Health check

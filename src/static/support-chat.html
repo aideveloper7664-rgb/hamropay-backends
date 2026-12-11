@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HamroPay Support Chat</title><link rel="icon" href="/email-logo.png">
+<style>
+:root{--bg:#0b0b10;--card:#14141c;--line:#2a2a36;--tx:#f2f2f7;--mu:#9a9aae;--p:#ff1e4b;--p2:#8f0d2a}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--tx);font:15px/1.5 -apple-system,'Segoe UI',Roboto,Arial,sans-serif;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:linear-gradient(180deg,#2a0a14,#14141c);border-bottom:1px solid var(--line)}
+header img{width:40px;height:40px;border-radius:11px}
+header b{display:block;font-size:16px}header span{font-size:12px;color:var(--mu)}
+.dot{width:8px;height:8px;border-radius:50%;background:#2bf29a;margin-left:auto;box-shadow:0 0 8px #2bf29a}
+#log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px;max-width:760px;width:100%;margin:0 auto}
+.m{max-width:85%;padding:10px 14px;border-radius:16px;white-space:pre-wrap;word-wrap:break-word}
+.u{align-self:flex-end;background:linear-gradient(135deg,var(--p),var(--p2));border-bottom-right-radius:4px}
+.a{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}
+.e{align-self:center;background:#2a1018;border:1px solid #5a1a2a;color:#ffb3c0;font-size:13px}
+.hint{align-self:center;color:var(--mu);font-size:12.5px;text-align:center;padding:8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.chips button{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:13px;cursor:pointer}
+.chips button:hover{border-color:var(--p)}
+form{display:flex;gap:8px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--card);max-width:none}
+.in{display:flex;gap:8px;max-width:760px;width:100%;margin:0 auto}
+textarea{flex:1;resize:none;max-height:120px;background:#1d1d29;color:var(--tx);border:1px solid var(--line);border-radius:14px;padding:11px 14px;font:inherit;outline:none}
+textarea:focus{border-color:var(--p)}
+#send{background:linear-gradient(135deg,var(--p),var(--p2));color:#fff;border:0;border-radius:14px;padding:0 20px;font-weight:700;cursor:pointer}
+#send:disabled{opacity:.5;cursor:default}
+.typing{display:inline-block;letter-spacing:3px;animation:b 1s infinite}@keyframes b{50%{opacity:.3}}
+</style></head><body>
+<header><img src="/email-logo.png" alt=""><div><b id="nm">HamroPay Support</b><span id="tg">AI assistant</span></div><i class="dot"></i></header>
+<div id="log"></div>
+<form id="f"><div class="in"><textarea id="t" rows="1" maxlength="1500" placeholder="Type your question…"></textarea><button id="send" type="submit">Send</button></div></form>
+<script>
+(function(){
+var qs=new URLSearchParams(location.search),id=(qs.get('agent')||'x').toLowerCase();
+var log=document.getElementById('log'),t=document.getElementById('t'),btn=document.getElementById('send'),hist=[],busy=false;
+function add(cls,txt){var d=document.createElement('div');d.className='m '+cls;d.textContent=txt;log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
+function hint(){var h=document.createElement('div');h.className='hint';h.innerHTML='<div style="margin-bottom:8px">Hi! Ask me anything about HamroPay.</div>';var c=document.createElement('div');c.className='chips';
+ ['How do payment links work?','How do withdrawals work?','What are Hamro Credits?'].forEach(function(q){var b=document.createElement('button');b.type='button';b.textContent=q;b.onclick=function(){h.remove();send(q)};c.appendChild(b)});h.appendChild(c);log.appendChild(h)}
+fetch('/api/support/config').then(function(r){return r.json()}).then(function(j){
+ var a=(j.agents||[]).find(function(x){return x.id===id});
+ if(!a){add('e','This assistant is not available right now. Please use another support channel.');t.disabled=btn.disabled=true;return}
+ document.getElementById('nm').textContent=a.name;document.getElementById('tg').textContent=a.tagline||'AI assistant';document.title=a.name+' · HamroPay';hint()
+}).catch(function(){add('e','Could not load. Please refresh.')});
+function send(text){
+ if(busy||!text.trim())return;busy=true;btn.disabled=true;add('u',text);hist.push({role:'user',content:text});
+ var w=add('a','');var s=document.createElement('span');s.className='typing';s.textContent='•••';w.appendChild(s);
+ fetch('/api/support/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:id,messages:hist})})
+ .then(function(r){return r.json().catch(function(){return{}}).then(function(j){return{ok:r.ok,j:j}})})
+ .then(function(x){w.remove();if(x.ok&&x.j.reply){add('a',x.j.reply);hist.push({role:'assistant',content:x.j.reply})}else{hist.pop();add('e',x.j.message||'Something went wrong.')}})
+ .catch(function(){w.remove();hist.pop();add('e','Network error. Please try again.')})
+ .then(function(){busy=false;btn.disabled=false;t.focus()});
+}
+document.getElementById('f').addEventListener('submit',function(e){e.preventDefault();var v=t.value;t.value='';t.style.height='auto';send(v)});
+t.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();document.getElementById('f').requestSubmit()}});
+t.addEventListener('input',function(){t.style.height='auto';t.style.height=Math.min(t.scrollHeight,120)+'px'});
+})();
+</script></body></html>
