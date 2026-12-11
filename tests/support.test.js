@@ -55,6 +55,11 @@ test('support: admin config, public config, chat', async () => {
     assert.equal(g3.j.data.agents[0].provider, 'anthropic');
     assert.equal(g3.j.data.agents[0].has_key, true);
 
+    // known providers (Groq...) DNS check ke bina save ho jate hain
+    r = await call('PUT', '/admin/support', { agents: [{ id: 'y', enabled: true, provider: 'openai', model: 'llama-3.3-70b-versatile', base_url: 'https://api.groq.com/openai/v1', api_key: 'gsk_test' }] }, A);
+    assert.equal(r.s, 200, JSON.stringify(r.j));
+    await call('PUT', '/admin/support', { agents: [{ id: 'y', enabled: false, provider: 'openai', model: '' }] }, A);
+
     // update without key keeps the key
     await call('PUT', '/admin/support', { agents: [{ id: 'x', enabled: true, provider: 'anthropic', model: 'claude-y' }] }, A);
 

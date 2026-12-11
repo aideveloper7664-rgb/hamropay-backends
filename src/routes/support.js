@@ -56,6 +56,8 @@ const getAgents = async () => (await getRawAgents()).map((a) => (
 ));
 const getLinks = () => load('links', DEFAULT_LINKS);
 
+const KNOWN_HOSTS = ['api.openai.com', 'api.groq.com', 'openrouter.ai', 'api.deepseek.com', 'api.cerebras.ai', 'api.mistral.ai', 'api.together.xyz', 'api.x.ai'];
+const isKnownHost = (u) => { try { const x = new URL(u); return x.protocol === 'https:' && KNOWN_HOSTS.includes(x.hostname); } catch { return false; } };
 const safeUrl = (u) => /^(https?:\/\/|mailto:|tel:)/i.test(u);
 
 // ---------------- public ----------------
@@ -170,7 +172,7 @@ adm.put('/', dbAdminMiddleware, async (req, res) => {
         if (provider === 'openai') base_url = base_url || 'https://api.openai.com/v1';
         // Base URL sirf tab check hota hai jab ye agent ON ho aur openai-type ho (band agent ya gemini/anthropic ko nahi rokna chahiye)
         if (a.enabled && provider === 'openai') {
-          const s = /^https:\/\//i.test(base_url) ? await checkPublicUrl(base_url) : { ok: false, reason: 'must start with https://' };
+          const s = isKnownHost(base_url) ? { ok: true } : /^https:\/\//i.test(base_url) ? await checkPublicUrl(base_url) : { ok: false, reason: 'must start with https://' };
           if (!s.ok) return res.status(400).json({ success: false, message: `${d.name}: Base URL not allowed (${s.reason})` });
         }
         const newKey = str(a.api_key, 300);
