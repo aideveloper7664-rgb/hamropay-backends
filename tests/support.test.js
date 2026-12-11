@@ -46,6 +46,15 @@ test('support: admin config, public config, chat', async () => {
     assert.ok(!JSON.stringify(g2.j).includes('sk-secret-1234'));
     assert.equal(g2.j.data.agents[0].key_hint, '••••1234');
 
+    // admin panel hamesha X aur Y dono bhejta hai: band Y (default openai) save ko nahi rokna chahiye
+    r = await call('PUT', '/admin/support', { agents: [
+      { id: 'x', enabled: true, provider: 'anthropic', model: 'claude-x', api_key: 'sk-secret-1234' },
+      { id: 'y', enabled: false, provider: 'openai', model: '', base_url: 'https://api.openai.com/v1', api_key: '' }] }, A);
+    assert.equal(r.s, 200, JSON.stringify(r.j));
+    const g3 = await call('GET', '/admin/support', null, A);
+    assert.equal(g3.j.data.agents[0].provider, 'anthropic');
+    assert.equal(g3.j.data.agents[0].has_key, true);
+
     // update without key keeps the key
     await call('PUT', '/admin/support', { agents: [{ id: 'x', enabled: true, provider: 'anthropic', model: 'claude-y' }] }, A);
 

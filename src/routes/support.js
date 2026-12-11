@@ -159,8 +159,9 @@ adm.put('/', dbAdminMiddleware, async (req, res) => {
         if (!a) { out.push(prev); continue; }
         const provider = PROVIDERS.includes(a.provider) ? a.provider : 'openai';
         let base_url = str(a.base_url, 200).replace(/\/+$/, '');
-        if (provider === 'openai') {
-          base_url = base_url || 'https://api.openai.com/v1';
+        if (provider === 'openai') base_url = base_url || 'https://api.openai.com/v1';
+        // Base URL sirf tab check hota hai jab ye agent ON ho aur openai-type ho (band agent ya gemini/anthropic ko nahi rokna chahiye)
+        if (a.enabled && provider === 'openai') {
           const s = /^https:\/\//i.test(base_url) ? await checkPublicUrl(base_url) : { ok: false, reason: 'must start with https://' };
           if (!s.ok) return res.status(400).json({ success: false, message: `${d.name}: Base URL not allowed (${s.reason})` });
         }
