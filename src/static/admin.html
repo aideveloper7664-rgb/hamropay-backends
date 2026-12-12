@@ -315,7 +315,7 @@ VIEWS.settings=async box=>{const r=await api('/admin/settings');if(!r.ok)throw n
   h('td',null,s.customised?h('button',{class:'btn sm',onclick:async()=>{const x=await api('/admin/settings/'+s.key,{method:'DELETE'});x.ok?(toast(x.message,'ok'),reload()):toast(x.message,'error')}},'Reset'):null)))))))};
 /* ---------- support ---------- */
 VIEWS.support=async box=>{const r=await api('/admin/support');if(!r.ok)throw new Error(r.message);
- const D=r.data,links=D.links.map(l=>({...l})),agents=D.agents.map(a=>({...a,api_key:''}));
+ const D=r.data,links=D.links.map(l=>({...l})),agents=D.agents.map(a=>({...a,keys:a.keys.map(k=>({...k,api_key:''}))}));
  const inp=(o,k,ph,type)=>h('input',{value:o[k]==null?'':o[k],placeholder:ph||'',type:type||'text',autocomplete:'new-password',oninput:e=>{o[k]=e.target.value}});
  const sel=(o,k,opts)=>h('select',{onchange:e=>{o[k]=e.target.value}},opts.map(x=>h('option',{value:x,selected:o[k]===x},x)));
  const chk=(o,k,t)=>h('label',{style:'display:flex;gap:8px;align-items:center;margin:8px 0'},h('input',{type:'checkbox',checked:!!o[k],style:'width:auto',onchange:e=>{o[k]=e.target.checked}}),t);
@@ -328,21 +328,35 @@ VIEWS.support=async box=>{const r=await api('/admin/support');if(!r.ok)throw new
   h('div',{style:'display:flex;gap:10px;align-items:center;justify-content:space-between'},chk(l,'enabled','Show to users'),
    h('div',null,h('button',{class:'btn sm',disabled:i===0,onclick:()=>{links.splice(i-1,0,links.splice(i,1)[0]);drawLinks()}},'↑'),' ',h('button',{class:'btn sm',onclick:()=>{links.splice(i,1);drawLinks()}},'Delete'))))))}
  drawLinks();
- const abox=agents.map(a=>{const tst=h('div',{class:'mu',style:'font-size:12.5px;margin-top:6px'});
-  return h('div',{class:'card',style:'padding:14px;margin-bottom:12px'},h('h3',{style:'margin:0 0 8px'},'Agent '+a.id.toUpperCase()),
-  h('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px'},
-   h('div',null,h('label',null,'Display name'),inp(a,'name')),h('div',null,h('label',null,'Tagline'),inp(a,'tagline','Payments & API help')),
-   h('div',null,h('label',null,'Provider'),sel(a,'provider',D.providers),h('div',{class:'mu',style:'font-size:11.5px'},'openai = OpenAI / Groq / OpenRouter / DeepSeek (any OpenAI-compatible)')),
-   h('div',null,h('label',null,'Model'),inp(a,'model','gpt-4o-mini / claude-sonnet-4-5 / gemini-2.0-flash')),
-   h('div',null,h('label',null,'Base URL (only for openai-type)'),inp(a,'base_url','https://api.openai.com/v1')),
-   h('div',null,h('label',null,'API key '+(a.has_key?'(saved '+a.key_hint+' — leave empty to keep)':'')),inp(a,'api_key',a.has_key?'••••••••':'paste key','password'))),
-  h('label',null,'Instructions (system prompt) — tell the AI about HamroPay, plans, fees, support rules'),
-  h('textarea',{rows:5,oninput:e=>{a.system_prompt=e.target.value}},a.system_prompt||''),
+ const abox=agents.map(a=>{
+  const kbox=h('div'),tst=h('div',{class:'mu',style:'font-size:12.5px;margin-top:6px'});
+  const drawKeys=()=>{kbox.textContent='';
+   a.keys.forEach((k,i)=>{const kt=h('div',{class:'mu',style:'font-size:12.5px;margin-top:6px'});
+    kbox.append(h('div',{style:'border:1px solid var(--bd,#2a2a36);border-radius:12px;padding:12px;margin-bottom:10px'},
+     h('div',{style:'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'},
+      h('b',null,'#'+(i+1)+(i===0?'  (first choice)':'  (backup)')),
+      h('div',null,h('button',{class:'btn sm',disabled:i===0,onclick:()=>{a.keys.splice(i-1,0,a.keys.splice(i,1)[0]);drawKeys()}},'↑'),' ',h('button',{class:'btn sm',onclick:()=>{a.keys.splice(i,1);drawKeys()}},'Delete'))),
+     h('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px'},
+      h('div',null,h('label',null,'Label'),inp(k,'label','Gemini key 1')),
+      h('div',null,h('label',null,'Provider'),sel(k,'provider',D.providers)),
+      h('div',null,h('label',null,'Model'),inp(k,'model','llama-3.3-70b-versatile / gemini-3.5-flash-lite')),
+      h('div',null,h('label',null,'Base URL (openai-type only)'),inp(k,'base_url','https://api.groq.com/openai/v1')),
+      h('div',null,h('label',null,'API key '+(k.has_key?'(saved '+k.key_hint+' — empty = keep)':'')),inp(k,'api_key',k.has_key?'••••••••':'paste key','password'))),
+     h('div',{style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap'},chk(k,'enabled','On'),
+      h('button',{class:'btn sm',onclick:async()=>{if(!k.has_key)return toast('Pehle Save karo, phir Test','warn');kt.textContent='Testing…';const x=await api('/admin/support/test',{method:'POST',body:{agent:a.id,key_id:k.id}});kt.textContent=x.ok?'✅ '+(x.data&&x.data.reply||'Working'):'❌ '+x.message}},'Test (saved)')),kt))})};
+  drawKeys();
+  return h('div',{class:'card',style:'padding:14px;margin-bottom:14px'},h('h3',{style:'margin:0 0 8px'},'Agent '+a.id.toUpperCase()),
+  h('div',{style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px'},
+   h('div',null,h('label',null,'Display name'),inp(a,'name')),h('div',null,h('label',null,'Tagline'),inp(a,'tagline','Payments & API help'))),
   chk(a,'enabled','Enabled (users can chat)'),
-  h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'},
-   h('button',{class:'btn sm',onclick:async()=>{if(!a.has_key&&!a.api_key)return toast('Pehle key daalo aur Save karo','warn');tst.textContent='Testing…';const x=await api('/admin/support/test',{method:'POST',body:{agent:a.id}});tst.textContent=x.ok?'✅ '+(x.data&&x.data.reply||'Working'):'❌ '+x.message}},'Test (saved settings)'),
-   h('a',{class:'btn sm',target:'_blank',href:server()+'/support-chat?agent='+a.id},'Open chat page ↗'),
-   a.has_key?h('button',{class:'btn sm',onclick:()=>{a.clear_key=true;a.enabled=false;toast('Key save pe hat jayegi','warn')}},'Remove key'):null),tst)});
+  h('h4',{style:'margin:12px 0 4px'},'API keys (auto-switch)'),
+  h('p',{class:'mu',style:'margin:0 0 8px;font-size:12.5px'},'Jitni chahe keys add karo (alag provider bhi chalega: Gemini + Groq + ...). Upar wali pehle use hoti hai; limit khatam ya error aane par chat apne aap agli key par chali jati hai.'+(D.env_default?' Server default Gemini key (Render env) bhi sabse aakhri backup hai.':'')),
+  kbox,
+  h('div',{style:'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px'},
+   h('button',{class:'btn sm',onclick:()=>{if(a.keys.length>=10)return toast('Max 10 keys','warn');a.keys.push({id:'',label:'Key '+(a.keys.length+1),provider:'openai',base_url:'',model:'',enabled:true,has_key:false,api_key:''});drawKeys()}},'+ Add API key'),
+   h('a',{class:'btn sm',target:'_blank',href:server()+'/support-chat?agent='+a.id},'Open chat page ↗')),
+  h('label',null,'Extra instructions (optional) — HamroPay ki basic jankari AI ko pehle se hai; yahan sirf extra baatein likho (offers, timings, rules)'),
+  h('textarea',{rows:4,oninput:e=>{a.system_prompt=e.target.value}},a.system_prompt||''),tst)});
  const save=h('button',{class:'btn pri'},'Save support settings');
  save.onclick=async()=>{save.disabled=true;const x=await api('/admin/support',{method:'PUT',body:{links,agents}});save.disabled=false;x.ok?(toast(x.message,'ok'),reload()):toast(x.message,'error')};
  box.append(h('h1',{style:'margin-bottom:4px'},'Support'),h('p',{class:'mu',style:'margin:0 0 14px'},'User ke Support page pe yahi links aur AI agents dikhte hain. Change karke Save dabao — turant live.'),
