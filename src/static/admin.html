@@ -63,7 +63,7 @@ td.act{cursor:default;overflow:visible}
 .bars{display:flex;align-items:flex-end;gap:5px;height:130px}.bars div{flex:1;background:linear-gradient(var(--ac2),var(--ac));border-radius:5px 5px 0 0;min-height:2px;position:relative}
 .bars div:hover::after{content:attr(data-t);position:absolute;bottom:100%;left:50%;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:2px 7px;border-radius:6px;font-size:11px;white-space:nowrap;margin-bottom:4px}
 .bl{display:flex;gap:5px;font-size:10px;color:var(--mu);margin-top:4px}.bl span{flex:1;text-align:center}
-.li{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--bd)}.li:last-child{border:0}
+.chart svg text{font-family:inherit}.chk{width:16px;height:16px;padding:0;cursor:pointer}.li{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--bd)}.li:last-child{border:0}
 .pbar{height:7px;background:var(--bd);border-radius:9px;overflow:hidden}.pbar i{display:block;height:100%;background:var(--ac)}
 .login{min-height:100%;display:grid;place-items:center;padding:20px}.login .card{width:min(400px,100%);padding:26px}
 @media(max-width:800px){#side{position:fixed;left:-250px;top:0;bottom:0;z-index:40;transition:left .2s}#side.open{left:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.5)}#burger{display:inline-block}#main{padding:14px}.g2{grid-template-columns:1fr}}
@@ -130,7 +130,7 @@ function renderLogin(){const root=$('#root');root.textContent='';
  root.append(h('div',{class:'login'},h('div',{class:'card'},h('div',{class:'row'},h('span',{class:'mark'},'H'),h('h1',null,'HamroPay Admin')),h('p',{class:'mu'},'Admin account se login karo'),
   h('label',null,'Email'),em,h('label',null,'Password'),pw,h('details',{style:'margin-top:10px'},h('summary',{class:'mu'},'Advanced'),h('label',null,'Server URL'),sv),err,btn)));em.focus()}
 /* ---------- shell ---------- */
-const NAV=[['dashboard','Dashboard'],['merchants','Merchants'],['transactions','Transactions'],['withdrawals','Withdrawals'],['orders','Orders'],['billing_orders','Plan purchases'],['plans','Plans'],['promos','Promo codes'],['support','Support'],['settings','Settings'],['platform','Platform account'],['admins','Admins'],['audit','Audit log'],['account','My account']];
+const NAV=[['dashboard','Dashboard'],['merchants','Merchants'],['transactions','Transactions'],['orders','Orders'],['billing_orders','Plan purchases'],['plans','Plans'],['promos','Promo codes'],['support','Support'],['settings','Settings'],['platform','Platform account'],['admins','Admins'],['audit','Audit log'],['account','My account']];
 async function start(){
  if(!admin){const r=await api('/admin/auth/me');if(!r.ok)return renderLogin();admin=r.data}
  const root=$('#root');root.textContent='';
@@ -145,7 +145,7 @@ async function start(){
  tables.forEach(t=>side.append(h('a',{href:'#/table/'+t.table,'data-k':'table/'+t.table},t.table,h('span',{style:'opacity:.55;font-size:12px'},t.rows==null?'!':t.rows))));
  side.addEventListener('click',e=>{if(e.target.closest('a'))side.classList.remove('open')});
  refreshBadge();if(!location.hash||location.hash==='#/')location.hash='#/dashboard';route()}
-async function refreshBadge(){const r=await api('/admin/data/withdrawals',{query:{limit:1,filter:'status:eq:pending'}});const b=$('#wn');if(b&&r.ok){b.textContent=r.total;b.style.display=r.total?'inline':'none'}}
+function refreshBadge(){}
 window.addEventListener('hashchange',()=>{if(admin)route()});
 const VIEWS={};
 async function route(){const p=location.hash.replace(/^#\//,'').split('/');const key=p[0]==='table'?'table/'+p[1]:p[0];
@@ -169,7 +169,8 @@ function cell(k,v){if(v==null||v==='')return h('span',{class:'mu'},'—');
  return String(v)}
 async function tableView(box,name,opt={}){
  const meta=tables.find(t=>t.table===name);if(!meta&&!opt.force)throw new Error('Unknown table '+name);
- const st={limit:25,offset:0,order:opt.order||'created_at',dir:'desc',q:'',filters:[...(opt.filters||[])],sel:null};
+ const st={limit:25,offset:0,order:opt.order||'created_at',dir:'desc',q:'',filters:[...(opt.filters||[])],sel:new Set()};
+ const bulkBtn=h('button',{class:'btn danger',style:'display:none'},'Delete selected');
  const cardBox=h('div'),info=h('span',{class:'mu'});
  const qi=h('input',{placeholder:'Search…',style:'max-width:260px'});
  let qt;qi.addEventListener('input',()=>{clearTimeout(qt);qt=setTimeout(()=>{st.q=qi.value;st.offset=0;load()},350)});
@@ -184,8 +185,11 @@ async function tableView(box,name,opt={}){
   if(!r.ok){cardBox.textContent='';cardBox.append(h('div',{class:'card err'},r.message));return}
   rows=r.data;const total=r.total||0;
   const cols=(opt.cols||(rows[0]?Object.keys(rows[0]):[])).filter(k=>!HIDE.test(k)).slice(0,opt.max||9);
-  const thead=h('tr',null,cols.map(c=>h('th',{onclick:()=>{if(st.order===c)st.dir=st.dir==='asc'?'desc':'asc';else{st.order=c;st.dir='desc'}load()}},c+(st.order===c?(st.dir==='asc'?' ▲':' ▼'):''))),opt.actions?h('th',null,'Actions'):null);
-  const tb=h('tbody',null,rows.map(r0=>h('tr',{onclick:e=>{if(e.target.closest('.act'))return;(opt.onRow||openRow)(name,r0,load)}},cols.map(c=>h('td',null,cell(c,r0[c]))),opt.actions?h('td',{class:'act'},opt.actions(r0,load)):null)));
+  const pkc=rows[0]?pkOf(rows[0]):'id',canSel=!(meta&&meta.readonly)&&!opt.noSelect;
+  const upd=()=>{bulkBtn.style.display=st.sel.size?'':'none';bulkBtn.textContent='Delete selected ('+st.sel.size+')'};upd();
+  const allc=h('input',{type:'checkbox',class:'chk',onclick:e=>{e.stopPropagation();rows.forEach(r0=>{e.target.checked?st.sel.add(String(r0[pkc])):st.sel.delete(String(r0[pkc]))});cardBox.querySelectorAll('.rc').forEach(c=>c.checked=e.target.checked);upd()}});
+  const thead=h('tr',null,canSel?h('th',{style:'width:30px'},allc):null,cols.map(c=>h('th',{onclick:()=>{if(st.order===c)st.dir=st.dir==='asc'?'desc':'asc';else{st.order=c;st.dir='desc'}load()}},c+(st.order===c?(st.dir==='asc'?' ▲':' ▼'):''))),opt.actions?h('th',null,'Actions'):null);
+  const tb=h('tbody',null,rows.map(r0=>h('tr',{onclick:e=>{if(e.target.closest('.act'))return;(opt.onRow||openRow)(name,r0,load)}},canSel?h('td',{class:'act',style:'width:30px'},h('input',{type:'checkbox',class:'chk rc',checked:st.sel.has(String(r0[pkc])),onclick:e=>{e.stopPropagation();e.target.checked?st.sel.add(String(r0[pkc])):st.sel.delete(String(r0[pkc]));upd()}})):null,cols.map(c=>h('td',null,cell(c,r0[c]))),opt.actions?h('td',{class:'act'},opt.actions(r0,load)):null)));
   info.textContent=total?`${st.offset+1}–${Math.min(total,st.offset+rows.length)} of ${num(total)}`:'No rows';
   cardBox.textContent='';cardBox.append(h('div',{class:'wrap',style:'max-height:68vh'},h('table',null,h('thead',null,thead),tb)));
   if(!rows.length)cardBox.append(h('div',{class:'mu',style:'padding:20px;text-align:center'},'Koi row nahi'));
@@ -195,7 +199,12 @@ async function tableView(box,name,opt={}){
  const ro=meta&&meta.readonly;
  box.append(h('div',{class:'row',style:'margin-bottom:12px'},h('h1',null,opt.title||name),h('div',{class:'sp'}),qi,opt.noFilter?null:fx,
   h('button',{class:'btn',onclick:()=>exportCsv(name,rows)},'⬇ CSV'),h('button',{class:'btn',onclick:load},'↻'),
+  bulkBtn,ro||opt.noAdd?null:h('button',{class:'btn',title:'Poori table khaali karo',onclick:()=>clearTable(name,load)},'🗑 Clear table'),
   ro||opt.noAdd?null:h('button',{class:'btn pri',onclick:()=>addRow(name,load)},'+ Add row')),tabs,cardBox);
+ bulkBtn.onclick=async()=>{const ids=[...st.sel];if(!ids.length)return;if(!await confirmDlg('Delete '+ids.length+' rows','Selected rows permanently delete honge.',{danger:true,ok:'Delete',match:'DELETE'}))return;
+  let r=await api('/admin/data/'+name+'/bulk-delete',{method:'POST',body:{ids,confirm:'yes',pk:rows[0]?pkOf(rows[0]):'id'}});
+  if(r.ok&&r.data&&r.data.failed&&r.data.failed.length&&await confirmDlg('Kuch rows delete nahi hue',r.data.failed[0].message,{danger:true,ok:'Force delete',match:'FORCE'})){r=await api('/admin/data/'+name+'/bulk-delete',{method:'POST',body:{ids:r.data.failed.map(f=>f.id),confirm:'yes',force:true,pk:rows[0]?pkOf(rows[0]):'id'}})}
+  if(!r.ok)return toast(r.message,'error');toast(r.message,'ok');st.sel.clear();load()};
  await load()}
 function exportCsv(name,rows){if(!rows.length)return toast('Kuch export karne ko nahi','warn');const cols=Object.keys(rows[0]).filter(k=>!HIDE.test(k));
  const esc=v=>{v=v==null?'':typeof v==='object'?JSON.stringify(v):String(v);return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
@@ -210,55 +219,107 @@ function fieldFor(k,v,ro){let el;
 function readField(el){const v=el.value;if(el._t==='bool')return v==='true';if(el._t==='json'){try{return JSON.parse(v)}catch{throw new Error('Invalid JSON')}}
  if(el._t==='num')return v===''?null:Number(v);if(el._t==='null'&&v==='')return null;return v}
 function pkOf(r){return r.id!==undefined?'id':(['merchant_id','key','code','name'].find(k=>k in r)||'id')}
+async function delRow(name,id,pk,done){
+ if(!await confirmDlg('Delete row','Ye row permanently delete hogi. Undo nahi hoga.',{danger:true,ok:'Delete',match:'DELETE'}))return false;
+ let r=await api(`/admin/data/${name}/${encodeURIComponent(id)}`,{method:'DELETE',query:{confirm:'yes',pk}});
+ if(!r.ok&&r.status===409){const why=r.message;if(!await confirmDlg('Force delete?',why+' Force delete se jude hue rows bhi hat jayenge (merchant ho to uska saara data).',{danger:true,ok:'Force delete',match:'FORCE'}))return false;
+  r=await api(`/admin/data/${name}/${encodeURIComponent(id)}`,{method:'DELETE',query:{confirm:'yes',pk,force:'yes'}})}
+ if(!r.ok){toast(r.message,'error');return false}toast('Deleted','ok');done&&done();return true}
 function openRow(name,row,after,extra){
  const meta=tables.find(t=>t.table===name),ro=meta&&meta.readonly,pk=pkOf(row),ins={},body=h('div');
  Object.keys(row).forEach(k=>{const locked=ro||k===pk||k==='id'||k==='created_at'||HIDE.test(k);const el=fieldFor(k,row[k],locked);ins[k]=el;body.append(h('label',null,k+(locked&&!ro?'  (locked)':'')),el)});
  if(extra)body.prepend(extra);
  drawer(name+' · '+String(row[pk]).slice(0,18),body,close=>{const b=[];
-  if(!ro){b.push(h('button',{class:'btn danger',onclick:async()=>{if(!await confirmDlg('Delete row','Ye row permanently delete hogi. Undo nahi hoga.',{danger:true,ok:'Delete',match:'DELETE'}))return;
-   const r=await api(`/admin/data/${name}/${encodeURIComponent(row[pk])}`,{method:'DELETE',query:{confirm:'yes',pk}});if(!r.ok)return toast(r.message,'error');toast('Deleted','ok');close();after&&after()}},'Delete'));
+  if(!ro){b.push(h('button',{class:'btn danger',onclick:async()=>{if(await delRow(name,row[pk],pk)){close();after&&after()}}},'Delete'));
    b.push(h('div',{class:'sp'}));
    b.push(h('button',{class:'btn pri',onclick:async()=>{const patch={};try{for(const k in ins){if(ins[k].disabled)continue;const v=readField(ins[k]);if(JSON.stringify(v)!==JSON.stringify(row[k]??null))patch[k]=v}}catch(e){return toast(e.message,'error')}
     if(!Object.keys(patch).length)return toast('Kuch badla nahi','warn');
     const r=await api(`/admin/data/${name}/${encodeURIComponent(row[pk])}`,{method:'PATCH',query:{pk},body:patch});if(!r.ok)return toast(r.message,'error');toast('Saved: '+(r.changed||Object.keys(patch)).join(', '),'ok');close();after&&after()}},'Save changes'))}
   b.push(h('button',{class:'btn',onclick:()=>copy(JSON.stringify(row,null,2))},'Copy JSON'));return b})}
+async function clearTable(name,after){
+ if(!await confirmDlg('Clear table '+name,'Is table ki SAARI rows delete hongi. Undo nahi hoga.',{danger:true,ok:'Clear',match:name}))return;
+ let r=await api('/admin/data/'+name+'/clear',{method:'POST',body:{confirm:name}});
+ if(!r.ok&&r.status===409){if(!await confirmDlg('Force clear?',r.message,{danger:true,ok:'Force clear',match:'FORCE'}))return;r=await api('/admin/data/'+name+'/clear',{method:'POST',body:{confirm:name,force:true}})}
+ else if(!r.ok&&/sensitive/.test(r.message)){if(!await confirmDlg('Sensitive table',r.message,{danger:true,ok:'Force clear',match:'FORCE'}))return;r=await api('/admin/data/'+name+'/clear',{method:'POST',body:{confirm:name,force:true}})}
+ if(!r.ok)return toast(r.message,'error');toast(r.message,'ok');after&&after()}
 async function addRow(name,after){
  const r=await api('/admin/data/'+name,{query:{limit:1}});const sample=r.ok&&r.data[0]?Object.keys(r.data[0]).filter(k=>!HIDE.test(k)&&!['id','created_at','updated_at'].includes(k)):[];
  const ta=h('textarea',{style:'min-height:220px'});ta.value=JSON.stringify(Object.fromEntries(sample.map(k=>[k,null])),null,2);
  modal('Add row · '+name,h('div',null,h('div',{class:'mu'},'JSON me values bharo (null wale hata do). id/created_at DB khud banata hai.'),ta,h('div',{class:'err',id:'ae'})),c=>[h('button',{class:'btn',onclick:c},'Cancel'),h('button',{class:'btn pri',onclick:async()=>{let b;try{b=JSON.parse(ta.value)}catch{return $('#ae').textContent='Invalid JSON'}
   Object.keys(b).forEach(k=>b[k]===null&&delete b[k]);const x=await api('/admin/data/'+name,{method:'POST',body:b});if(!x.ok)return $('#ae').textContent=x.message;toast('Added','ok');c();after&&after()}},'Create')])}
 /* ---------- dashboard ---------- */
+const cmp=n=>{n=Number(n)||0;const a=Math.abs(n);return a>=1e7?(n/1e7).toFixed(1)+'Cr':a>=1e5?(n/1e5).toFixed(1)+'L':a>=1e3?(n/1e3).toFixed(1)+'k':String(Math.round(n*10)/10)};
+const svgBox=html=>{const d=h('div',{class:'chart'});d.innerHTML=html;return d};
+const shortD=s=>{const [,m,d]=s.split('-');return +d+'/'+ +m};
+function lineSvg(vals,labels,color,fmt){const W=640,H=190,L=44,R=10,T=10,B=24,n=vals.length,mx=Math.max(1,...vals),x=i=>L+(n<2?0:i/(n-1)*(W-L-R)),y=v=>T+(1-v/mx)*(H-T-B);
+ const pts=vals.map((v,i)=>[x(i),y(v)]);const line=pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' ');
+ const area=line+` L${x(n-1).toFixed(1)} ${H-B} L${x(0).toFixed(1)} ${H-B} Z`;
+ const grid=[0,.5,1].map(f=>{const yy=y(mx*f);return `<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="var(--bd)" stroke-dasharray="3 4"/><text x="${L-6}" y="${yy+4}" text-anchor="end" font-size="10" fill="var(--mu)">${cmp(mx*f)}</text>`}).join('');
+ const xl=[0,Math.floor((n-1)/2),n-1].map(i=>`<text x="${x(i)}" y="${H-6}" text-anchor="${i===0?'start':i===n-1?'end':'middle'}" font-size="10" fill="var(--mu)">${shortD(labels[i])}</text>`).join('');
+ const dots=pts.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="${n>45?0:3}" fill="${color}"><title>${shortD(labels[i])}: ${fmt(vals[i])}</title></circle><rect x="${p[0]-(W-L-R)/n/2}" y="${T}" width="${(W-L-R)/n}" height="${H-T-B}" fill="transparent"><title>${shortD(labels[i])}: ${fmt(vals[i])}</title></rect>`).join('');
+ return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${grid}<path d="${area}" fill="${color}" opacity=".12"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round"/>${dots}${xl}</svg>`}
+function barSvg(vals,labels,color,fmt,lab){const W=640,H=170,L=34,R=6,T=8,B=22,n=vals.length,mx=Math.max(1,...vals),bw=(W-L-R)/n;
+ const bars=vals.map((v,i)=>{const hh=v/mx*(H-T-B);return `<rect x="${L+i*bw+bw*.15}" y="${H-B-hh}" width="${bw*.7}" height="${Math.max(hh,v?2:0)}" rx="2" fill="${color}"><title>${lab?lab(i):labels[i]}: ${fmt(v)}</title></rect>`}).join('');
+ const step=Math.max(1,Math.ceil(n/8));const xl=labels.map((l,i)=>i%step?'':`<text x="${L+i*bw+bw/2}" y="${H-6}" text-anchor="middle" font-size="10" fill="var(--mu)">${l}</text>`).join('');
+ return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto"><line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" stroke="var(--bd)"/><text x="${L-5}" y="${T+8}" text-anchor="end" font-size="10" fill="var(--mu)">${cmp(mx)}</text>${bars}${xl}</svg>`}
+const PCOL=['#9aa3b8','#3b9cff','#0f9d6e','#e8a100','#6d4aff','#e5484d','#161a2b'];
+function donutSvg(items){const tot=items.reduce((a,i)=>a+i.v,0)||1,R=54,C=2*Math.PI*R;let off=0;
+ const segs=items.filter(i=>i.v>0).map(i=>{const len=i.v/tot*C;const s=`<circle r="${R}" cx="70" cy="70" fill="none" stroke="${i.c}" stroke-width="22" stroke-dasharray="${len} ${C-len}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"><title>${i.l}: ${i.v}</title></circle>`;off+=len;return s}).join('');
+ return `<svg viewBox="0 0 140 140" style="width:150px;height:150px;flex:none"><circle r="${R}" cx="70" cy="70" fill="none" stroke="var(--bd)" stroke-width="22"/>${segs}<text x="70" y="68" text-anchor="middle" font-size="20" font-weight="800" fill="var(--tx)">${num(tot)}</text><text x="70" y="84" text-anchor="middle" font-size="10" fill="var(--mu)">merchants</text></svg>`}
+const dlt=p=>p==null?'':h('span',{class:'badge '+(p>=0?'b-ok':'b-er'),style:'margin-left:6px'},(p>=0?'▲ ':'▼ ')+Math.abs(p)+'%');
 VIEWS.dashboard=async box=>{
- const [st,tx,wd,au,mc,or]=await Promise.all([api('/admin/stats'),api('/admin/data/transactions',{query:{limit:200,order:'created_at',dir:'desc'}}),
-  api('/admin/data/withdrawals',{query:{limit:6,filter:'status:eq:pending',order:'created_at',dir:'desc'}}),api('/admin/data/admin_audit_log',{query:{limit:6}}),
-  api('/admin/data/merchants',{query:{limit:6,order:'created_at',dir:'desc'}}),api('/admin/data/merchant_plans',{query:{limit:200}})]);
- const s=st.data||{},T=tx.data||[];
- const act=o=>(or.data||[]).filter(p=>p.plan_name&&p.plan_name!=='FREE'&&p.expires_at&&new Date(p.expires_at)>Date.now()).length;
- const stat=(k,v,sub,c)=>h('div',{class:'card stat',style:'--c:'+c},h('div',{class:'k'},k),h('div',{class:'v'},v),sub&&h('div',{class:'s'},sub));
- box.append(h('div',{class:'row',style:'margin-bottom:14px'},h('h1',null,'Dashboard'),h('div',{class:'sp'}),h('button',{class:'btn',onclick:reload},'↻ Refresh')));
- box.append(h('div',{class:'grid g4'},stat('Merchants',num(s.total_merchants),'total accounts','#6d4aff'),stat('Total volume',inr(s.total_volume),num(s.total_transactions)+' transactions','#0f9d6e'),
-  stat('Commission earned',inr(s.total_commission),'platform revenue','#e8a100'),stat('Pending withdrawals',inr(s.pending_withdrawals),(wd.total||0)+' requests','#e5484d'),
-  stat('Paid plan users',num(act()),'active paid plans','#3b9cff'),stat('Tables',tables.length,'sab manage ho sakti hain','#9b7bff')));
- // 14-day chart
- const days=[];for(let i=13;i>=0;i--){const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-i);days.push({d,v:0,c:0})}
- T.forEach(t=>{const d=new Date(t.created_at);d.setHours(0,0,0,0);const x=days.find(y=>+y.d===+d);if(x){x.v+=Number(t.amount||0);x.c++}});
- const mx=Math.max(1,...days.map(x=>x.v));
- const statusC={};T.forEach(t=>{const k=String(t.status||'unknown');statusC[k]=(statusC[k]||0)+1});
+ const st=VIEWS.dashboard.st||(VIEWS.dashboard.st={days:30});
+ const [an,au,mc]=await Promise.all([api('/admin/analytics',{query:{days:st.days}}),api('/admin/data/admin_audit_log',{query:{limit:6}}),api('/admin/data/merchants',{query:{limit:6,order:'created_at',dir:'desc'}})]);
+ if(!an.ok)throw new Error(an.message);const a=an.data,t=a.totals,p=a.periods,k=a.kpis;
+ const stat=(l,v,sub,c,extra)=>h('div',{class:'card stat',style:'--c:'+c},h('div',{class:'k'},l),h('div',{class:'v'},v,extra||null),sub&&h('div',{class:'s'},sub));
+ box.append(h('div',{class:'row',style:'margin-bottom:14px'},h('h1',null,'Dashboard'),h('div',{class:'sp'}),
+  h('div',{class:'tabs',style:'margin:0'},[7,30,90].map(d=>h('span',{class:'tab'+(st.days===d?' on':''),onclick:()=>{st.days=d;reload()}},d+' din'))),h('button',{class:'btn',onclick:reload},'↻ Refresh')));
+ if(a.truncated)box.append(h('div',{class:'card',style:'margin-bottom:12px;background:var(--wns)'},'Bahut zyada data: charts sirf latest 20,000 transactions se bane hain. Total numbers sahi hain.'));
+ box.append(h('div',{class:'grid g4'},
+  stat('Total transactions',num(t.transactions),num(t.archived_transactions)+' purane (archived) shamil','#0f9d6e'),
+  stat('Total volume',inr(t.volume),'ab tak ka sab milake','#6d4aff'),
+  stat('Total kamai (commission)',inr(t.commission),'platform commission','#e8a100'),
+  stat('Plan revenue',inr(a.revenue.range),a.revenue.plans?`plans ${inr(a.revenue.plans)} · credits ${inr(a.revenue.credits)}`:a.days+' din','#3b9cff')));
+ box.append(h('div',{class:'grid g4',style:'margin-top:14px'},
+  stat('Aaj',inr(p.today.amount),p.today.count+' txn · commission '+inr(p.today.commission),'#0f9d6e'),
+  stat('7 din',inr(p.d7.amount),p.d7.count+' txn · commission '+inr(p.d7.commission),'#0f9d6e'),
+  stat('30 din',inr(p.d30.amount),p.d30.count+' txn · commission '+inr(p.d30.commission),'#0f9d6e'),
+  stat(a.days+' din vs pichhle '+a.days,inr(p.range.amount),p.range.count+' txn',a.growth.volume_pct>=0||a.growth.volume_pct==null?'#0f9d6e':'#e5484d',dlt(a.growth.volume_pct))));
+ box.append(h('div',{class:'grid g4',style:'margin-top:14px'},
+  stat('Merchants',num(t.merchants),`${t.active_merchants} active · ${t.blocked_merchants} blocked`,'#6d4aff'),
+  stat('Naye merchants',num(k.new_merchants_7d),`aaj ${k.new_merchants_today} · 30 din ${k.new_merchants_30d}`,'#9b7bff'),
+  stat('Paid plan users',num(t.paid_plan_users),'active paid plans','#3b9cff'),
+  stat('Active sellers',num(k.active_sellers),a.days+' din me kam se kam 1 payment','#0f9d6e'),
+  stat('Success rate',k.success_rate+'%',num(k.attempts)+' checkouts me se','#e8a100'),
+  stat('Avg ticket',inr(k.avg_ticket),'har payment ka average','#e8a100'),
+  stat('Pending abhi',num(t.pending_payments_now),'live checkouts','#c98500'),
+  stat('Hamro Credits',inr(t.credits_balance),'kharch: '+inr(t.credits_spent),'#6d4aff'),
+  stat('Orders',num(t.orders),num(t.orders_paid)+' paid','#3b9cff'),
+  stat('Payment links',num(t.payment_links),t.stores+' stores · '+t.store_products+' products','#9b7bff'),
+  stat('Store orders',num(t.store_orders),'','#9b7bff'),
+  stat('Storage ON',num(t.storage_on),'baaki merchants: sirf last 50','#6d4aff')));
+ const lab=a.daily.map(d=>d.day);
  box.append(h('div',{class:'grid g2',style:'margin-top:14px'},
-  h('div',{class:'card'},h('h3',null,'Volume · last 14 days'),h('div',{class:'mu',style:'font-size:12px;margin-bottom:8px'},'(latest 200 transactions ke basis par)'),
-   h('div',{class:'bars'},days.map(x=>h('div',{style:`height:${Math.max(2,x.v/mx*100)}%`,'data-t':`${x.d.getDate()}/${x.d.getMonth()+1}: ${inr(x.v)} · ${x.c} txn`}))),h('div',{class:'bl'},days.map(x=>h('span',null,x.d.getDate())))),
-  h('div',{class:'card'},h('h3',null,'Transactions by status'),Object.keys(statusC).length?Object.entries(statusC).sort((a,b)=>b[1]-a[1]).map(([k,v])=>h('div',{style:'margin-top:10px'},h('div',{class:'row'},h('span',{class:stCls(k)+' badge'},k),h('div',{class:'sp'}),h('b',null,v)),h('div',{class:'pbar',style:'margin-top:4px'},h('i',{style:`width:${v/T.length*100}%`})))):h('div',{class:'mu'},'Abhi data nahi'))));
- const wlist=h('div');(wd.data||[]).forEach(w=>wlist.append(h('div',{class:'li'},h('div',{class:'sp'},h('b',null,inr(w.amount)),h('div',{class:'mu',style:'font-size:12px'},(w.upi_id||w.bank_account||'')+' · '+fdt(w.created_at))),
-  h('button',{class:'btn sm ok',onclick:()=>wAction(w,'approve')},'Approve'),h('button',{class:'btn sm danger',onclick:()=>wAction(w,'reject')},'Reject'))));
- if(!(wd.data||[]).length)wlist.append(h('div',{class:'mu'},'Koi pending withdrawal nahi ✓'));
+  h('div',{class:'card'},h('h3',null,'Volume · '+a.days+' din'),h('div',{class:'mu',style:'font-size:12px;margin-bottom:6px'},'IST din ke hisab se'),svgBox(lineSvg(a.daily.map(d=>d.amount),lab,'#6d4aff',inr))),
+  h('div',{class:'card'},h('h3',null,'Commission kamai · '+a.days+' din'),h('div',{class:'mu',style:'font-size:12px;margin-bottom:6px'},'platform revenue'),svgBox(lineSvg(a.daily.map(d=>d.commission),lab,'#e8a100',inr))),
+  h('div',{class:'card'},h('h3',null,'Transactions per din'),svgBox(barSvg(a.daily.map(d=>d.count),lab.map(shortD),'#0f9d6e',v=>v+' txn',i=>shortD(lab[i])))),
+  h('div',{class:'card'},h('h3',null,'Checkout attempts vs paid'),svgBox(barSvg(a.daily.map(d=>d.attempts),lab.map(shortD),'#3b9cff',v=>v+' checkouts',i=>shortD(lab[i]))))));
+ const fn=a.funnel,fT=Math.max(1,k.attempts),fl=[['paid','Paid','#0f9d6e'],['pending','Pending','#c98500'],['expired','Timeout','#9aa3b8'],['failed','Failed','#e5484d'],['cancelled','Cancelled','#6b7287']];
  box.append(h('div',{class:'grid g2',style:'margin-top:14px'},
-  h('div',{class:'card'},h('div',{class:'row'},h('h3',{class:'sp'},'Pending withdrawals'),h('a',{href:'#/withdrawals'},'Sab dekho')),wlist),
-  h('div',{class:'card'},h('div',{class:'row'},h('h3',{class:'sp'},'Recent transactions'),h('a',{href:'#/transactions'},'Sab dekho')),
-   T.slice(0,6).map(t=>h('div',{class:'li'},h('div',{class:'sp'},h('b',null,inr(t.amount)),h('div',{class:'mu',style:'font-size:12px'},fdt(t.created_at))),h('span',{class:stCls(t.status)+' badge'},t.status||''))))));
+  h('div',{class:'card'},h('h3',null,'Merchants by plan'),h('div',{class:'row',style:'flex-wrap:nowrap;margin-top:10px;gap:16px'},svgBox(donutSvg(a.plans.map((x,i)=>({l:x.plan,v:x.users,c:PCOL[i%7]})))),
+    h('div',{style:'flex:1'},a.plans.map((x,i)=>h('div',{class:'row',style:'margin:5px 0;flex-wrap:nowrap'},h('i',{style:`width:10px;height:10px;border-radius:3px;background:${PCOL[i%7]};flex:none`}),h('span',null,x.plan),h('span',{class:'mu',style:'font-size:12px'},x.price?inr(x.price)+' · '+x.commission+'%':'free · '+x.commission+'%'),h('div',{class:'sp'}),h('b',null,x.users)))))),
+  h('div',{class:'card'},h('h3',null,'Checkout funnel · '+a.days+' din'),fl.map(([key,l,c])=>h('div',{style:'margin-top:12px'},h('div',{class:'row'},h('span',null,l),h('div',{class:'sp'}),h('b',null,num(fn[key]||0)),h('span',{class:'mu',style:'font-size:12px'},Math.round((fn[key]||0)/fT*1000)/10+'%')),h('div',{class:'pbar',style:'margin-top:4px'},h('i',{style:`width:${(fn[key]||0)/fT*100}%;background:${c}`})))))));
+ const wd=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+ box.append(h('div',{class:'grid g2',style:'margin-top:14px'},
+  h('div',{class:'card'},h('h3',null,'Payments by hour (IST)'),svgBox(barSvg(a.hours,a.hours.map((_,i)=>i+'h'),'#6d4aff',v=>v+' txn'))),
+  h('div',{class:'card'},h('h3',null,'Payments by weekday'),svgBox(barSvg(a.weekdays,wd,'#9b7bff',v=>v+' txn'))),
+  h('div',{class:'card'},h('h3',null,'Naye signups per din'),svgBox(barSvg(a.signups.map(x=>x.n),a.signups.map(x=>shortD(x.day)),'#3b9cff',v=>v+' merchants',i=>shortD(a.signups[i].day)))),
+  h('div',{class:'card'},h('div',{class:'row'},h('h3',{class:'sp'},'Top merchants · '+a.days+' din'),h('a',{href:'#/merchants'},'Sab dekho')),
+   a.top_merchants.length?h('div',{class:'wrap',style:'margin-top:8px;box-shadow:none'},h('table',null,h('thead',null,h('tr',null,['Merchant','Txn','Volume','Commission'].map(x=>h('th',null,x)))),h('tbody',null,a.top_merchants.map(m=>h('tr',null,h('td',null,m.name),h('td',null,m.count),h('td',null,inr(m.amount)),h('td',null,inr(m.commission))))))):h('div',{class:'mu',style:'margin-top:8px'},'Abhi data nahi'))));
  box.append(h('div',{class:'grid g2',style:'margin-top:14px'},
   h('div',{class:'card'},h('div',{class:'row'},h('h3',{class:'sp'},'New merchants'),h('a',{href:'#/merchants'},'Sab dekho')),(mc.data||[]).map(m=>h('div',{class:'li'},h('div',{class:'sp'},h('b',null,m.name||m.business_name||m.email),h('div',{class:'mu',style:'font-size:12px'},m.email+' · '+fdt(m.created_at))),h('span',{class:'badge '+(m.is_active===false?'b-er':'b-ok')},m.is_active===false?'Blocked':'Active')))),
   h('div',{class:'card'},h('div',{class:'row'},h('h3',{class:'sp'},'Recent admin activity'),h('a',{href:'#/audit'},'Sab dekho')),
-   (au.data||[]).map(a=>h('div',{class:'li'},h('div',{class:'sp'},h('b',null,String(a.action).replace(/_/g,' ')+(a.table_name?' · '+a.table_name:'')),h('div',{class:'mu',style:'font-size:12px'},(a.admin_email||'')+' · '+fdt(a.created_at))))))));
+   (au.data||[]).map(x=>h('div',{class:'li'},h('div',{class:'sp'},h('b',null,String(x.action).replace(/_/g,' ')+(x.table_name?' · '+x.table_name:'')),h('div',{class:'mu',style:'font-size:12px'},(x.admin_email||'')+' · '+fdt(x.created_at))))))));
  box.append(h('div',{class:'row',style:'margin-top:14px'},[['Merchants','#/merchants'],['Plans edit','#/plans'],['Settings','#/settings'],['Promo','#/promos'],['Platform account','#/platform']].map(([l,u])=>h('a',{class:'btn',href:u},l))))};
 async function wAction(w,kind,after){const r=await confirmDlg((kind==='approve'?'Approve':'Reject')+' withdrawal',`${inr(w.amount)} — `+(kind==='approve'?'payout complete mark hoga.':'merchant ke wallet me paisa wapas jayega.'),{ok:kind==='approve'?'Approve':'Reject & refund',danger:kind==='reject',note:true});
  if(!r)return;const x=await api(`/admin/withdrawals/${w.id}/${kind}`,{method:'PATCH',body:{note:r.note||undefined}});
@@ -271,20 +332,23 @@ VIEWS.merchants=box=>tableView(box,'merchants',{cols:['email','name','business_n
   h('button',{class:'btn sm',onclick:()=>merchantDetail(m,l)},'Open'))});
 async function merchantDetail(m,after){
  const f=t=>api('/admin/data/'+t,{query:{limit:20,filter:'merchant_id:eq:'+m.id,order:'created_at'}});
- const [w,pl,tx,wd,ca,lk]=await Promise.all([f('wallets'),f('merchant_plans'),f('transactions'),f('withdrawals'),f('cashier_accounts'),f('payment_links')]);
+ const [w,pl,tx,ca,lk]=await Promise.all([f('wallets'),f('merchant_plans'),f('transactions'),f('cashier_accounts'),f('payment_links')]);
  const wal=(w.data||[])[0],plan=(pl.data||[])[0];
  const sec=(t,d,cols)=>h('div',{style:'margin-top:16px'},h('h3',null,t+' ('+(d.total??(d.data||[]).length)+')'),(d.data||[]).length?h('div',{class:'wrap',style:'margin-top:6px;max-height:200px'},h('table',null,h('tbody',null,d.data.map(r=>h('tr',null,cols.map(c=>h('td',null,cell(c,r[c])))))))):h('div',{class:'mu'},'Kuch nahi'));
  const head=h('div',null,h('div',{class:'row',style:'margin:12px 0'},h('span',{class:'badge '+(m.is_active===false?'b-er':'b-ok')},m.is_active===false?'Blocked':'Active'),h('span',{class:'mu'},m.email)),
-  h('div',{class:'grid',style:'grid-template-columns:1fr 1fr'},h('div',{class:'card'},h('div',{class:'mu'},'Wallet balance'),h('b',{style:'font-size:20px'},inr(wal&&wal.balance))),h('div',{class:'card'},h('div',{class:'mu'},'Plan'),h('b',{style:'font-size:20px'},plan?plan.plan_name:'FREE'),plan&&plan.expires_at?h('div',{class:'mu',style:'font-size:12px'},'till '+fdt(plan.expires_at)):null)),
+  h('div',{class:'grid',style:'grid-template-columns:1fr 1fr'},h('div',{class:'card'},h('div',{class:'mu'},'Wallet balance'),h('b',{style:'font-size:20px'},inr(wal&&wal.balance))),h('div',{class:'card'},h('div',{class:'mu'},'Plan'),h('b',{style:'font-size:20px'},plan?plan.plan_name:'FREE'),plan&&plan.expires_at?h('div',{class:'mu',style:'font-size:12px'},(new Date(plan.expires_at)<Date.now()?'EXPIRED ':'till ')+fdt(plan.expires_at)+(new Date(plan.expires_at)<Date.now()?' → user ko FREE dikhega':'')):null)),
   h('div',{class:'row',style:'margin-top:12px'},
    wal?h('button',{class:'btn sm',onclick:()=>openRow('wallets',wal,()=>merchantDetail(m,after))},'Wallet edit'):null,
-   plan?h('button',{class:'btn sm',onclick:()=>openRow('merchant_plans',plan,()=>merchantDetail(m,after))},'Plan edit'):h('button',{class:'btn sm',onclick:()=>formModal('Plan do',[{k:'plan_name',label:'Plan',type:'select',options:['BASIC','PRO','ULTRA'],val:'BASIC'},{k:'days',label:'Days',type:'number',val:30}],async v=>{const r=await api('/admin/data/merchant_plans',{method:'POST',body:{merchant_id:m.id,plan_name:v.plan_name,expires_at:new Date(Date.now()+v.days*864e5).toISOString()}});if(!r.ok)return r.message;toast('Plan diya','ok');merchantDetail(m,after);return true},'Give plan')},'Plan do'),
+   h('button',{class:'btn sm pri',onclick:()=>setPlan(m,()=>merchantDetail(m,after))},'Set plan'),
+   h('button',{class:'btn sm',onclick:()=>formModal('Storage feature',[{k:'e',label:'Storage (OFF = sirf last 50 records)',type:'select',options:['OFF','ON'],val:m.storage_enabled===true?'ON':'OFF'}],async v=>{const r=await api(`/admin/data/merchants/${m.id}/storage`,{method:'POST',body:{enabled:v.e==='ON'}});if(!r.ok)return r.message;toast(r.message,'ok');m.storage_enabled=v.e==='ON';return true})},'Storage: '+(m.storage_enabled===true?'ON':'OFF')),
    h('button',{class:'btn sm',onclick:()=>formModal('Password reset',[{k:'p',label:'New password (min 8)',type:'password'}],async v=>{const r=await api(`/admin/data/merchants/${m.id}/reset-password`,{method:'POST',body:{new_password:v.p}});if(!r.ok)return r.message;toast('Password reset','ok');return true},'Reset')},'Reset password')),
-  sec('Transactions',tx,['amount','status','utr','created_at']),sec('Withdrawals',wd,['amount','status','created_at']),sec('Cashier accounts',ca,['type','upi_id','is_active']),sec('Payment links',lk,['title','amount','created_at']));
+  sec('Transactions',tx,['amount','status','utr','created_at']),sec('Cashier accounts',ca,['type','upi_id','is_active']),sec('Payment links',lk,['title','amount','created_at']));
  drawer(m.name||m.business_name||m.email,h('div',null,head),close=>[
-  h('button',{class:'btn danger',onclick:async()=>{if(!await confirmDlg('Merchant delete','Merchant aur uska related data delete ho sakta hai. Undo nahi hoga.',{danger:true,ok:'Delete',match:'DELETE'}))return;const r=await api('/admin/data/merchants/'+m.id,{method:'DELETE',query:{confirm:'yes'}});if(!r.ok)return toast(r.message,'error');toast('Deleted','ok');close();after&&after()}},'Delete'),h('div',{class:'sp'}),
+  h('button',{class:'btn danger',onclick:async()=>{if(!await confirmDlg('Merchant delete','Merchant aur uska related data delete ho sakta hai. Undo nahi hoga.',{danger:true,ok:'Delete',match:'DELETE'}))return;let r=await api('/admin/data/merchants/'+m.id,{method:'DELETE',query:{confirm:'yes'}});if(!r.ok&&r.status===409){if(!await confirmDlg('Merchant ka saara data hatao?',r.message,{danger:true,ok:'Delete all',match:'FORCE'}))return;r=await api('/admin/data/merchants/'+m.id,{method:'DELETE',query:{confirm:'yes',force:'yes'}})}if(!r.ok)return toast(r.message,'error');toast('Deleted','ok');close();after&&after()}},'Delete'),h('div',{class:'sp'}),
   h('button',{class:'btn',onclick:()=>{close();openRow('merchants',m,after)}},'Edit all fields'),
   h('button',{class:'btn '+(m.is_active===false?'ok':'danger'),onclick:async()=>{const r=await api(`/admin/merchants/${m.id}/toggle`,{method:'PATCH'});if(!r.ok)return toast(r.message,'error');toast('Updated','ok');close();after&&after()}},m.is_active===false?'Unblock':'Block')]);}
+function setPlan(m,done){formModal('Set plan · '+(m.name||m.email),[{k:'plan',label:'Plan',type:'select',options:['FREE','BASIC','STARTER','GROWTH','BUSINESS','ADVANCE','ELITE'],val:'BASIC'},{k:'days',label:'Kitne din (paid plan)',type:'number',val:30,hint:'Lifetime ke liye 36500 likho. FREE me din ignore hote hain.'}],
+ async v=>{const r=await api(`/admin/data/merchants/${m.id}/plan`,{method:'POST',body:{plan:v.plan,days:Number(v.days)||30}});if(!r.ok)return r.message;toast(r.message,'ok');done&&done();return true},'Set plan')}
 /* ---------- transactions / orders ---------- */
 VIEWS.transactions=box=>tableView(box,'transactions',{title:'Transactions',cols:['created_at','amount','commission','net_amount','status','utr','merchant_id'],tabs:[['All',''],['Success','status:eq:success'],['Pending','status:eq:pending'],['Failed','status:eq:failed']]});
 VIEWS.orders=box=>tableView(box,'orders',{title:'Orders',tabs:[['All',''],['Paid','status:eq:paid'],['Pending','status:eq:pending'],['Expired','status:eq:expired']]});
@@ -309,7 +373,7 @@ function editPlan(p){const keys=Object.keys(p.defaults).filter(k=>!['name','rank
    if(!Object.keys(b).length)return toast('Kuch badla nahi','warn');const r=await api('/admin/plans/'+p.name,{method:'PUT',body:b});if(!r.ok)return toast(r.message,'error');toast(r.message,'ok');c();reload()}},'Save')])}
 /* ---------- settings ---------- */
 VIEWS.settings=async box=>{const r=await api('/admin/settings');if(!r.ok)throw new Error(r.message);
- box.append(h('h1',{style:'margin-bottom:12px'},'Platform settings'));
+ box.append(h('h1',{style:'margin-bottom:12px'},'Platform settings'),h('div',{class:'card',style:'margin-bottom:12px;background:var(--wns)'},'Commission % ab har PLAN ke hisab se lagta hai (Plans page → Edit plan). Purana global/merchant "commission" (2%) field ab use nahi hota.'));
  box.append(h('div',{class:'wrap'},h('table',null,h('thead',null,h('tr',null,['Setting','Value','Default','',''].map(x=>h('th',null,x)))),h('tbody',null,r.data.map(s=>h('tr',{style:'cursor:default'},h('td',null,h('b',null,s.label||s.key),h('div',{class:'mono mu'},s.key)),h('td',null,h('b',null,String(s.value)),s.customised?h('span',{class:'badge',style:'margin-left:6px'},'custom'):null),h('td',{class:'mu'},String(s.default)),
   h('td',null,h('button',{class:'btn sm pri',onclick:()=>formModal('Edit '+s.key,[{k:'v',label:s.label||s.key,val:s.value}],async v=>{let val=v.v;if(val!==''&&!isNaN(Number(val)))val=Number(val);else if(val==='true'||val==='false')val=val==='true';const x=await api('/admin/settings/'+s.key,{method:'PUT',body:{value:val}});if(!x.ok)return x.message;toast(x.message,'ok');reload();return true})},'Edit')),
   h('td',null,s.customised?h('button',{class:'btn sm',onclick:async()=>{const x=await api('/admin/settings/'+s.key,{method:'DELETE'});x.ok?(toast(x.message,'ok'),reload()):toast(x.message,'error')}},'Reset'):null)))))))};

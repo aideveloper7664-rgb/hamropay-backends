@@ -3,6 +3,7 @@ const router = express.Router();
 const supabase = require('../config/supabase');
 const { authMiddleware } = require('../middleware/auth');
 const PL = require('../services/plans.service');
+const B = require('../services/backup.service');
 
 // Account summary for the header/dashboard.
 // Hamro Pay does NOT hold merchant cash any more (customers pay the merchant's own UPI directly), so there is no
@@ -59,8 +60,10 @@ router.get('/withdrawals', authMiddleware, retired);
 // ?limit=100 (1-200)  ?before=<ISO created_at>  (agla page: response ka next_before)
 router.get('/payments', authMiddleware, async (req, res) => {
   try {
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 200);
+    let limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 200);
     let before = null;
+    const keepAll = await B.storageEnabled(req.merchant.id).catch(() => true);
+    if (!keepAll) { limit = Math.min(limit, B.KEEP_LAST); delete req.query.before; }   // storage off: newest 50 only
     if (req.query.before) {
       before = new Date(String(req.query.before));
       if (isNaN(before.getTime())) {
@@ -162,7 +165,8 @@ router.get('/payments', authMiddleware, async (req, res) => {
       success: true,
       data: {
         payments: page,
-        has_more: hasMore,
+        has_more: keepAll ? hasMore : false,
+        storage_enabled: keepAll,
         next_before: page.length ? page[page.length - 1].created_at : null
       }
     });

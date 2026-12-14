@@ -39,6 +39,7 @@ router.get('/status', authMiddleware, async (req, res) => {
     const snaps = await supabase.from('backup_snapshots').select('*').eq('merchant_id', req.merchant.id).order('created_at', { ascending: false }).limit(5);
     if (snaps.error) return fail(res, snaps.error);
     return res.json({ success: true, data: {
+      storage_enabled: st.storage_enabled, keep_last: B.KEEP_LAST,
       plan: plan.name, retention_days: retention, rows, total_rows: Object.values(rows).reduce((a, r) => a + r.count, 0),
       oldest, age_days: ageDays, due, phase: st.phase, days_left: st.days_left == null ? null : Math.max(Math.ceil(st.days_left), 0),
       grace_days: st.grace_days, blocks_in_days: st.blocks_in_days, est_bytes: B.estBytes(rows),
@@ -47,11 +48,20 @@ router.get('/status', authMiddleware, async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
+// Storage feature on/off (default off = only the newest 50 records are kept)
+router.post('/storage', authMiddleware, async (req, res) => {
+  try {
+    if (typeof req.body.enabled !== 'boolean') return res.status(400).json({ success: false, message: 'enabled (true/false) is required' });
+    await B.setStorageEnabled(req.merchant.id, req.body.enabled);
+    return res.json({ success: true, data: { storage_enabled: req.body.enabled, keep_last: B.KEEP_LAST } });
+  } catch (e) { return fail(res, e); }
+});
+
 // Light check for the app-wide banner (cached a few minutes)
 router.get('/alert', authMiddleware, async (req, res) => {
   try {
     const st = await B.backupState(req.merchant.id);
-    return res.json({ success: true, data: { phase: st.phase, days_left: st.days_left, retention_days: st.retention_days, grace_days: st.grace_days, blocks_in_days: st.blocks_in_days, plan: st.plan } });
+    return res.json({ success: true, data: { storage_enabled: st.storage_enabled, phase: st.phase, days_left: st.days_left, retention_days: st.retention_days, grace_days: st.grace_days, blocks_in_days: st.blocks_in_days, plan: st.plan } });
   } catch (e) { return res.json({ success: true, data: { phase: 'ok' } }); }   // a banner must never break the app
 });
 

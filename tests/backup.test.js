@@ -111,7 +111,7 @@ test('nightly junk cleanup removes old never-paid checkouts only, and keeps coun
   const { fake } = await setup();
   fake.tables.checkout_sessions.push(
     { id: 'j1', merchant_id: 'm1', session_id: 'J1', status: 'expired', pay_amount: 10, created_at: iso(8), expires_at: iso(8), kind: 'api' },
-    { id: 'j2', merchant_id: 'm1', session_id: 'J2', status: 'cancelled', pay_amount: 10, created_at: iso(2), expires_at: iso(2), kind: 'api' },
+    { id: 'j2', merchant_id: 'm1', session_id: 'J2', status: 'cancelled', pay_amount: 10, created_at: iso(0.5), expires_at: iso(0.5), kind: 'api' },
     { id: 'j3', merchant_id: 'm1', session_id: 'J3', status: 'paid', pay_amount: 10, created_at: iso(30), expires_at: iso(30), kind: 'api' }
   );
   const out = await require('../src/services/backup.service').cleanupJunk();

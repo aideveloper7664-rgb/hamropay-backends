@@ -15,7 +15,8 @@ const supabase = require('../config/supabase');
 const LOGO = path.join(__dirname, '..', 'static', 'pdf-logo.png');
 const WATERMARK = path.join(__dirname, '..', 'static', 'pdf-watermark.png');
 const HOUR = 3600 * 1000;
-const JUNK_DAYS = 7;
+const JUNK_DAYS = 1;          // never-paid checkouts / orders are removed after 24 hours
+const KEEP_LAST = 50;         // storage feature OFF: only the newest 50 rows per dataset are kept
 const PAGE_SIZE = 1000;
 const MAX_ROWS_PER_PDF = 5000;
 
@@ -354,6 +355,34 @@ function tally(days, key, row) {
   if (key === 'transactions') { d.txn_count += 1; d.txn_amount = r2(d.txn_amount + num(row.amount)); d.commission = r2(d.commission + num(row.commission)); d.net_amount = r2(d.net_amount + num(row.net_amount)); }
 }
 
+// Deletes one dataset's rows created at/before limitIso (live payments stay). Totals/UTRs are archived first.
+async function deleteDatasetUpTo(merchantId, key, limitIso, cutoffMs) {
+  const ds = DATASETS[key];
+  let count = 0;
+  let skip = 0;   // live rows that stay behind and shift the paging window
+  for (let guard = 0; guard < 2000; guard++) {
+    const { data, error } = await scoped(ds, merchantId, limitIso, ds.clearCols).range(skip, skip + 499);
+    if (error) throw error;
+    if (!data || !data.length) break;
+    const gone = data.filter((r) => !isLive(r, cutoffMs));
+    skip += data.length - gone.length;
+    if (gone.length) {
+      const days = {};
+      gone.forEach((r) => tally(days, key, r));
+      if (key === 'transactions') {
+        const utrs = gone.filter((r) => r.utr).map((r) => ({ utr: String(r.utr), merchant_id: merchantId }));
+        if (utrs.length) { const u = await supabase.from('used_utrs').upsert(utrs, { onConflict: 'utr' }); if (u.error) throw u.error; }
+      }
+      const del = await supabase.from(ds.table).delete().eq('merchant_id', merchantId).in('id', gone.map((r) => r.id));
+      if (del.error) throw del.error;
+      count += gone.length;
+      if (Object.keys(days).length) await addSummaries(merchantId, days);
+    }
+    if (data.length < 500) break;
+  }
+  return count;
+}
+
 // Deletes everything of the snapshot (cutoff) for one merchant. Returns counts of deleted rows.
 async function deleteSnapshotRows(merchantId, cutoffIso) {
   const cutoffMs = new Date(cutoffIso).getTime();
@@ -363,30 +392,71 @@ async function deleteSnapshotRows(merchantId, cutoffIso) {
   for (const key of ORDER_OF_DELETE) {
     const ds = DATASETS[key];
     const limitIso = ds.keepCurrentMonth && monthStart < cutoffIso ? monthStart : cutoffIso;
-    deleted[key] = 0;
-    let skip = 0;   // live rows that stay behind and shift the paging window
-    for (let guard = 0; guard < 2000; guard++) {
-      const { data, error } = await scoped(ds, merchantId, limitIso, ds.clearCols).range(skip, skip + 499);
-      if (error) throw error;
-      if (!data || !data.length) break;
-      const gone = data.filter((r) => !isLive(r, cutoffMs));
-      skip += data.length - gone.length;
-      if (gone.length) {
-        const days = {};
-        gone.forEach((r) => tally(days, key, r));
-        if (key === 'transactions') {
-          const utrs = gone.filter((r) => r.utr).map((r) => ({ utr: String(r.utr), merchant_id: merchantId }));
-          if (utrs.length) { const u = await supabase.from('used_utrs').upsert(utrs, { onConflict: 'utr' }); if (u.error) throw u.error; }
-        }
-        const del = await supabase.from(ds.table).delete().eq('merchant_id', merchantId).in('id', gone.map((r) => r.id));
-        if (del.error) throw del.error;
-        deleted[key] += gone.length;
-        if (Object.keys(days).length) await addSummaries(merchantId, days);
-      }
-      if (data.length < 500) break;
-    }
+    deleted[key] = await deleteDatasetUpTo(merchantId, key, limitIso, cutoffMs);
   }
   return deleted;
+}
+
+// Storage feature OFF: keep only the newest `keep` rows of each dataset, delete the rest (totals stay in daily_summaries).
+async function pruneToLast(merchantId, keep = KEEP_LAST) {
+  const out = {};
+  const now = Date.now();
+  const d = new Date();
+  const monthStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
+  for (const key of ORDER_OF_DELETE) {
+    const ds = DATASETS[key];
+    out[key] = 0;
+    const edge = await supabase.from(ds.table).select('created_at').eq('merchant_id', merchantId)
+      .order('created_at', { ascending: false }).range(keep - 1, keep - 1);
+    if (edge.error) throw edge.error;
+    const t = edge.data && edge.data[0] && new Date(edge.data[0].created_at).getTime();
+    if (!t) continue;                                   // fewer than `keep` rows: nothing to delete
+    let limitIso = new Date(t - 1).toISOString();        // strictly older than the 50th newest
+    if (ds.keepCurrentMonth && monthStart < limitIso) limitIso = monthStart;   // store-order monthly limit counts this month
+    out[key] = await deleteDatasetUpTo(merchantId, key, limitIso, now);
+  }
+  return out;
+}
+
+// Is the merchant's storage feature on? Default OFF. If the column does not exist yet (migration not run) we
+// answer "on" so nothing is ever deleted by mistake.
+const storageCache = new Map();
+async function storageEnabled(merchantId, { fresh = false } = {}) {
+  const hit = storageCache.get(merchantId);
+  if (!fresh && hit && Date.now() - hit.t < 60 * 1000) return hit.v;
+  const { data, error } = await supabase.from('merchants').select('storage_enabled').eq('id', merchantId).maybeSingle();
+  let v = true;
+  if (!error) v = data ? data.storage_enabled !== false : true;   // only an explicit false means OFF
+  else if (!isMissing(error)) throw error;
+  storageCache.set(merchantId, { t: Date.now(), v });
+  if (storageCache.size > 5000) storageCache.clear();
+  return v;
+}
+async function setStorageEnabled(merchantId, on) {
+  const { error } = await supabase.from('merchants').update({ storage_enabled: !!on }).eq('id', merchantId);
+  if (error) throw error;
+  storageCache.delete(merchantId); invalidateState(merchantId);
+  if (!on) { try { await withLock(merchantId, () => pruneToLast(merchantId)); } catch (e) { console.error('[backup] prune failed:', e && e.message); } }
+}
+
+// Hourly: prune every merchant whose storage feature is off.
+async function pruneAll() {
+  const out = { merchants: 0, rows: 0 };
+  for (let offset = 0; offset < 200000; offset += 500) {
+    const { data, error } = await supabase.from('merchants').select('id,storage_enabled').order('id', { ascending: true }).range(offset, offset + 499);
+    if (error) { if (!isMissing(error)) console.error('[backup] prune list:', error.message); return out; }
+    if (!data || !data.length) break;
+    for (const m of data) {
+      if (m.storage_enabled !== false) continue;   // only merchants with an explicit OFF
+      try {
+        const r = await withLock(m.id, () => pruneToLast(m.id));
+        out.merchants += 1; out.rows += Object.values(r).reduce((a, b) => a + b, 0);
+      } catch (e) { console.error('[backup] prune error:', e && e.message); }
+    }
+    if (data.length < 500) break;
+  }
+  if (out.rows) console.log('[backup] pruned', JSON.stringify(out));
+  return out;
 }
 
 // Nightly: checkouts that were never paid (expired / cancelled / failed / timed-out pending) older than 7 days.
@@ -402,6 +472,15 @@ async function cleanupJunk() {
       const del = await supabase.from('store_orders').delete().in('id', data.map((r) => r.id));
       if (del.error) break;
       out.store_orders += data.length;
+      if (data.length < 500) break;
+    }
+    // API orders that never got paid
+    for (let g = 0; g < 100; g++) {
+      const { data, error } = await supabase.from('orders').select('id').in('status', ['expired', 'cancelled', 'failed']).lt('created_at', cutoff).limit(500);
+      if (error || !data || !data.length) break;
+      const del = await supabase.from('orders').delete().in('id', data.map((r) => r.id));
+      if (del.error) break;
+      out.orders = (out.orders || 0) + data.length;
       if (data.length < 500) break;
     }
     const kinds = [(q) => q.in('status', ['expired', 'cancelled', 'failed']), (q) => q.eq('status', 'pending').lt('expires_at', cutoff)];
@@ -422,7 +501,7 @@ async function cleanupJunk() {
       }
     }
   } catch (e) { console.error('[backup] junk cleanup error:', e && e.message); }
-  if (out.sessions || out.store_orders) console.log('[backup] junk cleanup removed', JSON.stringify(out));
+  if (out.sessions || out.store_orders || out.orders) console.log('[backup] junk cleanup removed', JSON.stringify(out));
   return out;
 }
 
@@ -472,8 +551,9 @@ async function backupState(merchantId, { fresh = false } = {}) {
   if (!fresh && hit && Date.now() - hit.t < 5 * 60 * 1000) return hit.v;
   const { plan, expired, row } = await P.getMerchantPlan(merchantId);
   const retention = plan.backup_days == null ? null : plan.backup_days;
-  const v = { plan: plan.name, retention_days: retention, oldest: null, days_left: null, phase: 'ok', grace_days: GRACE_DAYS, blocks_in_days: null };
-  if (retention != null) {
+  let on = true; try { on = await storageEnabled(merchantId); } catch (e) { on = true; }
+  const v = { storage_enabled: on, keep_last: KEEP_LAST, plan: plan.name, retention_days: retention, oldest: null, days_left: null, phase: 'ok', grace_days: GRACE_DAYS, blocks_in_days: null };
+  if (on && retention != null) {
     v.oldest = await oldestData(merchantId);
     if (v.oldest) {
       let deadline = new Date(v.oldest).getTime() + retention * DAYMS;
@@ -546,9 +626,9 @@ async function runNotices() {
 let jobTimer = null;
 function startBackupJobs(everyMs = 6 * HOUR) {
   if (jobTimer) return;
-  const run = () => cleanupJunk().then(() => runNotices()).catch((e) => console.error('[backup] job error:', e && e.message));
+  const run = () => cleanupJunk().then(() => pruneAll()).then(() => runNotices()).catch((e) => console.error('[backup] job error:', e && e.message));
   setTimeout(run, 2 * 60 * 1000).unref();
-  jobTimer = setInterval(run, everyMs); jobTimer.unref();
+  jobTimer = setInterval(run, Math.min(everyMs, HOUR)); jobTimer.unref();
 }
 
-module.exports = { backupState, invalidateState, isBlocked, BLOCKED_BODY, estBytes, runNotices, WARN_DAYS, GRACE_DAYS, DATASETS, JUNK_DAYS, createSnapshot, buildZip, deleteSnapshotRows, cleanupJunk, startBackupJobs, countOf, isMissing, tryLock, unlock, withLock, fmtDT };
+module.exports = { backupState, invalidateState, isBlocked, BLOCKED_BODY, estBytes, runNotices, WARN_DAYS, GRACE_DAYS, DATASETS, JUNK_DAYS, createSnapshot, buildZip, deleteSnapshotRows, cleanupJunk, pruneToLast, pruneAll, storageEnabled, setStorageEnabled, KEEP_LAST, startBackupJobs, countOf, isMissing, tryLock, unlock, withLock, fmtDT };

@@ -371,20 +371,145 @@ router.patch('/data/:table/:id', dbAdminMiddleware, async (req, res) => {
   return ok(res, maskRow(data), { message: 'Saved', changed: Object.keys(patch), ...(logged ? {} : { audit_warning: 'Change saved but audit log failed (run the admin SQL).' }) });
 });
 
+// ---------- delete helpers ----------
+const isMissingErr = (e) => !!e && (e.code === '42P01' || e.code === 'PGRST205' || e.code === '42703' || /does not exist|schema cache|Could not find/i.test(String(e.message || '')));
+// Everything that belongs to a merchant (children first). Used by "delete with all related data".
+const MERCHANT_CHILDREN = ['webhook_deliveries', 'merchant_webhooks', 'transactions', 'orders', 'store_orders', 'store_products', 'stores', 'checkout_sessions', 'payment_links',
+  'cashier_accounts', 'credit_transactions', 'hamro_credits', 'hamro_bonus', 'wallets', 'withdrawals', 'billing_orders', 'promo_usage', 'referrals', 'merchant_plans',
+  'daily_summaries', 'used_utrs', 'backup_notices', 'backup_snapshots', 'email_otps'];
+// Rows in other tables that point at this row: cleared (set null / deleted) when the admin chooses "force".
+const NULL_REFS = { plans: [['merchant_plans', 'plan_id']], orders: [['transactions', 'order_id']], payment_links: [['checkout_sessions', 'link_id']] };
+const CHILD_REFS = { stores: [['store_products', 'store_id'], ['store_orders', 'store_id']] };
+
+async function wipeBy(table, col, val) {
+  const { error } = await supabase.from(table).delete().eq(col, val);
+  if (error && !isMissingErr(error)) throw error;
+}
+async function nullBy(table, col, val) {
+  const { error } = await supabase.from(table).update({ [col]: null }).eq(col, val);
+  if (error && !isMissingErr(error)) throw error;
+}
+function niceDeleteError(error) {
+  if (error && (error.code === '23503' || /foreign key|violates/i.test(error.message || ''))) {
+    const m = String(error.message || '').match(/table "([^"]+)"/);
+    return `Is row se jude hue data ke wajah se delete nahi ho paya${m ? ` (table: ${m[1]})` : ''}. "Force delete" se related rows bhi hat jayenge.`;
+  }
+  return error ? error.message : 'Delete failed';
+}
+
+async function deleteOne(t, pk, id, force) {
+  if (force) {
+    if (t.name === 'merchants') for (const c of MERCHANT_CHILDREN) await wipeBy(c, 'merchant_id', id);
+    for (const [tb, col] of (NULL_REFS[t.name] || [])) await nullBy(tb, col, id);
+    for (const [tb, col] of (CHILD_REFS[t.name] || [])) await wipeBy(tb, col, id);
+  }
+  return supabase.from(t.name).delete().eq(pk, id);
+}
+
 router.delete('/data/:table/:id', dbAdminMiddleware, async (req, res) => {
   const t = getTable(req, res); if (!t) return;
   if (t.readonly) return fail(res, 403, `"${t.name}" is read-only`);
   if (req.query.confirm !== 'yes') return fail(res, 400, 'Add ?confirm=yes to delete (this cannot be undone)');
   const pk = await resolvePk(req, t.name); if (!pk) return fail(res, 400, 'Bad pk');
+  const force = req.query.force === 'yes' || req.query.cascade === 'yes';
 
   const { data: before, error: e1 } = await supabase.from(t.name).select('*').eq(pk, req.params.id).maybeSingle();
   if (e1) return fail(res, 400, e1.message);
   if (!before) return fail(res, 404, 'Row not found');
 
-  const { error } = await supabase.from(t.name).delete().eq(pk, req.params.id);
-  if (error) return fail(res, 400, error.message);
-  const logged = await audit(req, 'delete', t.name, req.params.id, before, null);
+  try {
+    const { error } = await deleteOne(t, pk, req.params.id, force);
+    if (error) return fail(res, force ? 400 : 409, niceDeleteError(error), { can_force: !force, code: error.code });
+  } catch (e) { return fail(res, 400, niceDeleteError(e), { can_force: !force }); }
+  const logged = await audit(req, force ? 'delete_force' : 'delete', t.name, req.params.id, before, null);
   return ok(res, null, { message: 'Deleted', ...(logged ? {} : { audit_warning: 'Deleted but audit log failed (run the admin SQL).' }) });
+});
+
+// Many rows at once: { ids:[...], pk?:'id', force?:true }
+router.post('/data/:table/bulk-delete', dbAdminMiddleware, async (req, res) => {
+  const t = getTable(req, res); if (!t) return;
+  if (t.readonly) return fail(res, 403, `"${t.name}" is read-only`);
+  const b = req.body || {};
+  const ids = Array.isArray(b.ids) ? b.ids.map(String).filter(Boolean).slice(0, 500) : [];
+  if (!ids.length) return fail(res, 400, 'ids[] required (max 500)');
+  if (b.confirm !== 'yes') return fail(res, 400, 'confirm:"yes" required');
+  const pk = b.pk ? (COL_RE.test(String(b.pk)) ? String(b.pk) : null) : await resolvePk({ query: {} }, t.name);
+  if (!pk) return fail(res, 400, 'Bad pk');
+  let done = 0; const failed = [];
+  for (const id of ids) {
+    try {
+      const { error } = await deleteOne(t, pk, id, !!b.force);
+      if (error) failed.push({ id, message: niceDeleteError(error) }); else done += 1;
+    } catch (e) { failed.push({ id, message: niceDeleteError(e) }); }
+  }
+  await audit(req, 'bulk_delete', t.name, null, { ids, force: !!b.force }, { deleted: done, failed: failed.length });
+  return ok(res, { deleted: done, failed }, { message: `${done} deleted${failed.length ? `, ${failed.length} failed` : ''}` });
+});
+
+// Empty a whole table. Needs the exact table name as confirmation. { confirm:"<table>", force?:true }
+router.post('/data/:table/clear', dbAdminMiddleware, async (req, res) => {
+  const t = getTable(req, res); if (!t) return;
+  if (t.readonly) return fail(res, 403, `"${t.name}" is read-only`);
+  const b = req.body || {};
+  if (b.confirm !== t.name) return fail(res, 400, `Type the table name "${t.name}" to confirm`);
+  if (['merchants', 'settings', 'platform_settings', 'platform_account'].includes(t.name) && b.force !== true) return fail(res, 400, `"${t.name}" is sensitive: send force:true to really empty it`);
+  const pk = await resolvePk({ query: {} }, t.name);
+  let done = 0, firstErr = null;
+  for (let guard = 0; guard < 400; guard++) {
+    const { data, error } = await supabase.from(t.name).select(pk).limit(500);
+    if (error) { firstErr = error; break; }
+    if (!data || !data.length) break;
+    let progressed = 0;
+    for (const r of data) {
+      const { error: de } = await deleteOne(t, pk, r[pk], !!b.force).catch((e) => ({ error: e }));
+      if (de) { firstErr = firstErr || de; } else progressed += 1;
+    }
+    done += progressed;
+    if (!progressed) break;
+    if (data.length < 500 && progressed === data.length) break;
+  }
+  await audit(req, 'clear_table', t.name, null, null, { deleted: done });
+  if (firstErr && !done) return fail(res, 409, niceDeleteError(firstErr), { can_force: !b.force });
+  return ok(res, { deleted: done, error: firstErr ? niceDeleteError(firstErr) : null }, { message: `${done} rows deleted${firstErr ? ' (some rows could not be deleted: ' + niceDeleteError(firstErr) + ')' : ''}` });
+});
+
+// ---------- merchant actions ----------
+// Give / change a plan properly: merchant_plans (what the app reads) + merchants (mirror), with an expiry.
+router.post('/data/merchants/:id/plan', dbAdminMiddleware, async (req, res) => {
+  try {
+    const P = require('../services/plans.service');
+    const b = req.body || {};
+    const name = String(b.plan || '').toUpperCase();
+    const plan = P.PLANS[name];
+    if (!plan) return fail(res, 400, `Unknown plan. Use one of: ${P.ORDER.join(', ')}`);
+    const { data: m } = await supabase.from('merchants').select('id,email').eq('id', req.params.id).maybeSingle();
+    if (!m) return fail(res, 404, 'Merchant not found');
+    const days = b.lifetime ? 36500 : Math.min(Math.max(parseInt(b.days, 10) || 30, 1), 36500);
+    const expires = plan.price > 0 ? new Date(Date.now() + days * 864e5).toISOString() : null;
+    const { data: before } = await supabase.from('merchant_plans').select('*').eq('merchant_id', m.id).maybeSingle();
+    const fields = { plan_name: name, expires_at: expires, links_used: 0, withdrawals_used: 0, cycle_started_at: new Date().toISOString() };
+    const { data: pr } = await supabase.from('plans').select('id').eq('name', name).maybeSingle();
+    if (pr) fields.plan_id = pr.id;
+    let error;
+    if (before) ({ error } = await supabase.from('merchant_plans').update(fields).eq('merchant_id', m.id));
+    else ({ error } = await supabase.from('merchant_plans').insert([{ merchant_id: m.id, ...fields }]));
+    if (error) return fail(res, 400, error.message);
+    await supabase.from('merchants').update({ plan_name: name, plan_expires_at: expires }).eq('id', m.id);
+    const now = await P.getMerchantPlan(m.id);
+    await audit(req, 'merchant_set_plan', 'merchant_plans', m.id, before, { plan: name, expires_at: expires, effective: now.plan.name });
+    return ok(res, { plan: now.plan.name, expires_at: expires }, { message: `Plan set: ${now.plan.name}${expires ? ' till ' + expires.slice(0, 10) : ''}` });
+  } catch (e) { return fail(res, 500, e.message); }
+});
+
+// Storage feature on/off for one merchant (OFF also prunes to the newest 50 right away)
+router.post('/data/merchants/:id/storage', dbAdminMiddleware, async (req, res) => {
+  try {
+    const B = require('../services/backup.service');
+    if (typeof (req.body || {}).enabled !== 'boolean') return fail(res, 400, 'enabled (true/false) required');
+    await B.setStorageEnabled(req.params.id, req.body.enabled);
+    await audit(req, 'merchant_storage', 'merchants', req.params.id, null, { storage_enabled: req.body.enabled });
+    return ok(res, { storage_enabled: req.body.enabled }, { message: req.body.enabled ? 'Storage ON' : 'Storage OFF (older than last 50 removed)' });
+  } catch (e) { return fail(res, 500, e.message); }
 });
 
 router.post('/data/merchants/:id/reset-password', dbAdminMiddleware, async (req, res) => {
@@ -437,6 +562,133 @@ router.put('/platform-account', dbAdminMiddleware, async (req, res) => {
     await audit(req, 'platform_account_set', 'platform_account', saved.id, cur, saved);
     return ok(res, maskRow(saved), { message: 'Platform payment account saved' });
   } catch (err) { return fail(res, 500, err.message); }
+});
+
+// ---------- Analytics (dashboard) ----------
+const IST = 330 * 60000;
+const istDay = (d) => { const t = new Date(d).getTime(); return Number.isFinite(t) ? new Date(t + IST).toISOString().slice(0, 10) : null; };
+const istHour = (d) => { const t = new Date(d).getTime(); return Number.isFinite(t) ? new Date(t + IST).getUTCHours() : 0; };
+const r2n = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const cnt = async (table, f) => {
+  let q = supabase.from(table).select('*', { count: 'exact', head: true });
+  if (f) q = f(q);
+  const { count, error } = await q;
+  return error ? 0 : (count || 0);
+};
+async function pageAll(table, cols, f, cap = 20000) {
+  const out = [];
+  for (let off = 0; off < cap; off += 1000) {
+    let q = supabase.from(table).select(cols);
+    if (f) q = f(q);
+    const { data, error } = await q.order('created_at', { ascending: false }).range(off, off + 999);
+    if (error || !data) break;
+    out.push(...data);
+    if (data.length < 1000) break;
+  }
+  return out;
+}
+
+router.get('/analytics', dbAdminMiddleware, async (req, res) => {
+  try {
+    const P = require('../services/plans.service');
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 7), 90);
+    const now = Date.now();
+    const since = new Date(now - days * 864e5).toISOString();
+    const prevSince = new Date(now - 2 * days * 864e5).toISOString();
+    const d1 = new Date(now - 864e5).toISOString(), d7 = new Date(now - 7 * 864e5).toISOString(), d30 = new Date(now - 30 * 864e5).toISOString();
+    const todayStart = new Date(Math.floor((now + IST) / 864e5) * 864e5 - IST).toISOString();
+
+    const [txns, sums, sessions, merchants, plansRows, billing, credits] = await Promise.all([
+      pageAll('transactions', 'created_at,amount,commission,net_amount,merchant_id', (q) => q.gte('created_at', prevSince)),
+      supabase.from('daily_summaries').select('merchant_id,day,txn_count,txn_amount,commission,payments_total,payments_paid').then((r) => (r.error ? [] : r.data || [])),
+      pageAll('checkout_sessions', 'created_at,status,expires_at,pay_amount,is_test', (q) => q.gte('created_at', since), 20000),
+      pageAll('merchants', 'id,name,email,business_name,is_active,created_at,storage_enabled', null, 20000).catch(() => []),
+      supabase.from('merchant_plans').select('merchant_id,plan_name,expires_at').then((r) => (r.error ? [] : r.data || [])),
+      pageAll('billing_orders', 'kind,plan_name,pay_amount,status,created_at', (q) => q.gte('created_at', prevSince), 5000),
+      supabase.from('hamro_credits').select('balance,total_spent').then((r) => (r.error ? [] : r.data || []))
+    ]);
+
+    // totals (live rows + rows that were backed up / auto-removed earlier)
+    const [txLive, ordersAll, ordersPaid, linksAll, storesAll, prodAll, sorderAll, cashiers, webhooksAll, snaps, pendingNow] = await Promise.all([
+      cnt('transactions'), cnt('orders'), cnt('orders', (q) => q.in('status', ['success', 'paid'])), cnt('payment_links'), cnt('stores'), cnt('store_products'),
+      cnt('store_orders'), cnt('cashier_accounts'), cnt('merchant_webhooks'), cnt('backup_snapshots'),
+      cnt('checkout_sessions', (q) => q.eq('status', 'pending').gt('expires_at', new Date().toISOString()))
+    ]);
+    const archCount = sums.reduce((a, r) => a + Number(r.txn_count || 0), 0);
+    const archAmount = sums.reduce((a, r) => a + Number(r.txn_amount || 0), 0);
+    const archComm = sums.reduce((a, r) => a + Number(r.commission || 0), 0);
+    const liveAgg = await pageAll('transactions', 'amount,commission', null, 100000);
+    const liveAmount = liveAgg.reduce((a, r) => a + Number(r.amount || 0), 0);
+    const liveComm = liveAgg.reduce((a, r) => a + Number(r.commission || 0), 0);
+
+    // daily series (IST) for the window: live + archived
+    const series = {};
+    for (let i = days - 1; i >= 0; i--) series[istDay(now - i * 864e5)] = { day: istDay(now - i * 864e5), count: 0, amount: 0, commission: 0, attempts: 0, paid: 0 };
+    const cur = txns.filter((t) => t.created_at >= since), prev = txns.filter((t) => t.created_at < since);
+    cur.forEach((t) => { const x = series[istDay(t.created_at)]; if (x) { x.count += 1; x.amount += Number(t.amount || 0); x.commission += Number(t.commission || 0); } });
+    sums.forEach((r) => { const x = series[r.day]; if (x && x.count === 0) { x.count += Number(r.txn_count || 0); x.amount += Number(r.txn_amount || 0); x.commission += Number(r.commission || 0); } });
+    sessions.forEach((r) => { if (r.is_test) return; const x = series[istDay(r.created_at)]; if (x) { x.attempts += 1; if (r.status === 'paid') x.paid += 1; } });
+    const daily = Object.values(series).map((x) => ({ ...x, amount: r2n(x.amount), commission: r2n(x.commission) }));
+
+    const sum = (arr, k) => arr.reduce((a, r) => a + Number(r[k] || 0), 0);
+    const curAmt = sum(cur, 'amount'), prevAmt = sum(prev, 'amount');
+    const sumPeriod = (from) => { const rows = txns.filter((t) => t.created_at >= from); return { count: rows.length, amount: r2n(sum(rows, 'amount')), commission: r2n(sum(rows, 'commission')) }; };
+
+    // hours (IST) and weekday
+    const hours = Array(24).fill(0), wk = Array(7).fill(0);
+    cur.forEach((t) => { hours[istHour(t.created_at)] += 1; const wt = new Date(t.created_at).getTime(); if (Number.isFinite(wt)) wk[new Date(wt + IST).getUTCDay()] += 1; });
+
+    // checkout funnel
+    const funnel = { paid: 0, pending: 0, expired: 0, failed: 0, cancelled: 0 };
+    sessions.forEach((r) => {
+      if (r.is_test) return;
+      const k = r.status === 'pending' && new Date(r.expires_at).getTime() <= now ? 'expired' : r.status;
+      funnel[k] = (funnel[k] || 0) + 1;
+    });
+    const attempts = Object.values(funnel).reduce((a, b) => a + b, 0);
+
+    // top merchants
+    const byM = {};
+    cur.forEach((t) => { const o = byM[t.merchant_id] || (byM[t.merchant_id] = { merchant_id: t.merchant_id, count: 0, amount: 0, commission: 0 }); o.count += 1; o.amount += Number(t.amount || 0); o.commission += Number(t.commission || 0); });
+    const mById = new Map(merchants.map((m) => [m.id, m]));
+    const top = Object.values(byM).sort((a, b) => b.amount - a.amount).slice(0, 10).map((o) => { const m = mById.get(o.merchant_id) || {}; return { ...o, amount: r2n(o.amount), commission: r2n(o.commission), name: m.business_name || m.name || m.email || String(o.merchant_id).slice(0, 8), email: m.email || null }; });
+
+    // plans
+    const active = {}; let paidActive = 0;
+    plansRows.forEach((r) => { const pl = P.PLANS[String(r.plan_name || '').toUpperCase()]; if (pl && pl.price > 0 && r.expires_at && new Date(r.expires_at).getTime() > now) { active[pl.name] = (active[pl.name] || 0) + 1; paidActive += 1; } });
+    const planDist = P.ORDER.map((n) => ({ plan: n, price: P.PLANS[n].price, commission: P.PLANS[n].commission, users: n === 'FREE' ? Math.max(merchants.length - paidActive, 0) : (active[n] || 0) }));
+    const paidB = billing.filter((b) => ['paid', 'success', 'completed'].includes(String(b.status)));
+    const rev = (from) => r2n(paidB.filter((b) => b.created_at >= from).reduce((a, b) => a + Number(b.pay_amount || 0), 0));
+    const revKind = (k) => r2n(paidB.filter((b) => b.created_at >= since && b.kind === k).reduce((a, b) => a + Number(b.pay_amount || 0), 0));
+
+    // merchants growth
+    const signups = {}; for (let i = days - 1; i >= 0; i--) signups[istDay(now - i * 864e5)] = 0;
+    merchants.forEach((m) => { const k = istDay(m.created_at); if (k in signups) signups[k] += 1; });
+    const withTxn = new Set(cur.map((t) => t.merchant_id));
+    const storageOn = merchants.filter((m) => m.storage_enabled === true).length;
+
+    const credBal = r2n(sum(credits, 'balance')), credSpent = r2n(sum(credits, 'total_spent'));
+    const successRate = attempts ? Math.round((funnel.paid / attempts) * 1000) / 10 : 0;
+    const avgTicket = cur.length ? r2n(curAmt / cur.length) : 0;
+
+    return ok(res, {
+      days,
+      totals: {
+        merchants: merchants.length, active_merchants: merchants.filter((m) => m.is_active !== false).length, blocked_merchants: merchants.filter((m) => m.is_active === false).length,
+        transactions: txLive + archCount, volume: r2n(liveAmount + archAmount), commission: r2n(liveComm + archComm),
+        archived_transactions: archCount, orders: ordersAll, orders_paid: ordersPaid, payment_links: linksAll, stores: storesAll, store_products: prodAll, store_orders: sorderAll,
+        cashier_accounts: cashiers, webhooks: webhooksAll, backups: snaps, pending_payments_now: pendingNow,
+        credits_balance: credBal, credits_spent: credSpent, paid_plan_users: paidActive, storage_on: storageOn
+      },
+      periods: { today: sumPeriod(todayStart), d7: sumPeriod(d7), d30: sumPeriod(d30), range: sumPeriod(since) },
+      growth: { volume_pct: prevAmt ? Math.round(((curAmt - prevAmt) / prevAmt) * 1000) / 10 : null, count_pct: prev.length ? Math.round(((cur.length - prev.length) / prev.length) * 1000) / 10 : null },
+      kpis: { success_rate: successRate, avg_ticket: avgTicket, attempts, active_sellers: withTxn.size, new_merchants_today: merchants.filter((m) => m.created_at >= d1).length, new_merchants_7d: merchants.filter((m) => m.created_at >= d7).length, new_merchants_30d: merchants.filter((m) => m.created_at >= d30).length },
+      daily, hours, weekdays: wk, funnel, top_merchants: top, plans: planDist,
+      revenue: { today: rev(todayStart), d7: rev(d7), d30: rev(d30), range: rev(since), plans: revKind('plan'), credits: revKind('credits') },
+      signups: Object.entries(signups).map(([day, n]) => ({ day, n })),
+      truncated: txns.length >= 20000
+    });
+  } catch (e) { return fail(res, 500, e.message); }
 });
 
 // Purane admin routes (/stats, /withdrawals, /merchants, /settings) bhi isi router se: index.js me mount alag ho ya na ho, 404 nahi aayega
