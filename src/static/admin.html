@@ -93,7 +93,7 @@ async function api(path,o={}){
   let j={};try{j=await r.json()}catch{}
   if(r.status===401&&!o.noauth){logout('Session expire ho gaya');return{ok:false,message:'Session expired'}}
   if(j.audit_warning)toast(j.audit_warning,'warn');
-  return{ok:r.ok&&j.success!==false,status:r.status,message:j.message||(r.ok?'':'HTTP '+r.status),data:j.data,total:j.total}}
+  return{ok:r.ok&&j.success!==false,status:r.status,message:j.message||(r.ok?'':'HTTP '+r.status),data:j.data,total:j.total,warning:j.warning,missing_table:j.missing_table}}
  catch(e){return{ok:false,message:e.name==='AbortError'?'Request timeout':'Network error — server URL check karo'}}
  finally{clearTimeout(t);clearTimeout(w)}}
 /* ---------- modal / drawer ---------- */
@@ -130,7 +130,7 @@ function renderLogin(){const root=$('#root');root.textContent='';
  root.append(h('div',{class:'login'},h('div',{class:'card'},h('div',{class:'row'},h('span',{class:'mark'},'H'),h('h1',null,'HamroPay Admin')),h('p',{class:'mu'},'Admin account se login karo'),
   h('label',null,'Email'),em,h('label',null,'Password'),pw,h('details',{style:'margin-top:10px'},h('summary',{class:'mu'},'Advanced'),h('label',null,'Server URL'),sv),err,btn)));em.focus()}
 /* ---------- shell ---------- */
-const NAV=[['dashboard','Dashboard'],['merchants','Merchants'],['transactions','Transactions'],['orders','Orders'],['billing_orders','Plan purchases'],['plans','Plans'],['promos','Promo codes'],['support','Support'],['settings','Settings'],['platform','Platform account'],['admins','Admins'],['audit','Audit log'],['account','My account']];
+const NAV=[['dashboard','Dashboard'],['merchants','Merchants'],['transactions','Transactions'],['orders','Orders'],['billing_orders','Plan purchases'],['plans','Plans'],['promos','Promo codes'],['support','Support'],['settings','Settings'],['platform','Platform account'],['admins','Admins'],['audit','Audit log'],['health','Health check'],['account','My account']];
 async function start(){
  if(!admin){const r=await api('/admin/auth/me');if(!r.ok)return renderLogin();admin=r.data}
  const root=$('#root');root.textContent='';
@@ -142,7 +142,8 @@ async function start(){
  side.append(...NAV.map(([k,l])=>h('a',{href:'#/'+k,'data-k':k},l,k==='withdrawals'?h('span',{class:'n',id:'wn',style:'display:none'}):null)));
  side.append(h('h4',null,'Saari tables'));
  const r=await api('/admin/data/tables');tables=r.ok?r.data:[];
- tables.forEach(t=>side.append(h('a',{href:'#/table/'+t.table,'data-k':'table/'+t.table},t.table,h('span',{style:'opacity:.55;font-size:12px'},t.rows==null?'!':t.rows))));
+ tables.filter(t=>!t.missing).forEach(t=>side.append(h('a',{href:'#/table/'+t.table,'data-k':'table/'+t.table},t.table,h('span',{style:'opacity:.55;font-size:12px'},t.rows==null?'!':t.rows))));
+ const miss=tables.filter(t=>t.missing);if(miss.length){side.append(h('h4',null,'DB me nahi hai ('+miss.length+')'),h('a',{href:'#/health',style:'opacity:.6;font-size:12px'},miss.map(t=>t.table).join(', ')))}
  side.addEventListener('click',e=>{if(e.target.closest('a'))side.classList.remove('open')});
  refreshBadge();if(!location.hash||location.hash==='#/')location.hash='#/dashboard';route()}
 function refreshBadge(){}
@@ -184,6 +185,7 @@ async function tableView(box,name,opt={}){
   const r=await api('/admin/data/'+name,{query});
   if(!r.ok){cardBox.textContent='';cardBox.append(h('div',{class:'card err'},r.message));return}
   rows=r.data;const total=r.total||0;
+  if(r.warning){cardBox.textContent='';cardBox.append(h('div',{class:'card',style:'background:var(--wns)'},'⚠ '+r.warning,h('div',{style:'margin-top:8px'},h('a',{class:'btn sm',href:'#/health'},'Health Check kholo'))));return}
   const cols=(opt.cols||(rows[0]?Object.keys(rows[0]):[])).filter(k=>!HIDE.test(k)).slice(0,opt.max||9);
   const pkc=rows[0]?pkOf(rows[0]):'id',canSel=!(meta&&meta.readonly)&&!opt.noSelect;
   const upd=()=>{bulkBtn.style.display=st.sel.size?'':'none';bulkBtn.textContent='Delete selected ('+st.sel.size+')'};upd();
@@ -200,7 +202,7 @@ async function tableView(box,name,opt={}){
  box.append(h('div',{class:'row',style:'margin-bottom:12px'},h('h1',null,opt.title||name),h('div',{class:'sp'}),qi,opt.noFilter?null:fx,
   h('button',{class:'btn',onclick:()=>exportCsv(name,rows)},'⬇ CSV'),h('button',{class:'btn',onclick:load},'↻'),
   bulkBtn,ro||opt.noAdd?null:h('button',{class:'btn',title:'Poori table khaali karo',onclick:()=>clearTable(name,load)},'🗑 Clear table'),
-  ro||opt.noAdd?null:h('button',{class:'btn pri',onclick:()=>addRow(name,load)},'+ Add row')),tabs,cardBox);
+  ro||opt.noAdd?null:h('button',{class:'btn pri',onclick:()=>addRow(name,load)},'+ Add row')),...(tabs?[tabs]:[]),cardBox);
  bulkBtn.onclick=async()=>{const ids=[...st.sel];if(!ids.length)return;if(!await confirmDlg('Delete '+ids.length+' rows','Selected rows permanently delete honge.',{danger:true,ok:'Delete',match:'DELETE'}))return;
   let r=await api('/admin/data/'+name+'/bulk-delete',{method:'POST',body:{ids,confirm:'yes',pk:rows[0]?pkOf(rows[0]):'id'}});
   if(r.ok&&r.data&&r.data.failed&&r.data.failed.length&&await confirmDlg('Kuch rows delete nahi hue',r.data.failed[0].message,{danger:true,ok:'Force delete',match:'FORCE'})){r=await api('/admin/data/'+name+'/bulk-delete',{method:'POST',body:{ids:r.data.failed.map(f=>f.id),confirm:'yes',force:true,pk:rows[0]?pkOf(rows[0]):'id'}})}
@@ -227,7 +229,7 @@ async function delRow(name,id,pk,done){
  if(!r.ok){toast(r.message,'error');return false}toast('Deleted','ok');done&&done();return true}
 function openRow(name,row,after,extra){
  const meta=tables.find(t=>t.table===name),ro=meta&&meta.readonly,pk=pkOf(row),ins={},body=h('div');
- Object.keys(row).forEach(k=>{const locked=ro||k===pk||k==='id'||k==='created_at'||HIDE.test(k);const el=fieldFor(k,row[k],locked);ins[k]=el;body.append(h('label',null,k+(locked&&!ro?'  (locked)':'')),el)});
+ Object.keys(row).forEach(k=>{const locked=ro||k===pk||k==='id'||k==='created_at'||HIDE.test(k)||(name==='merchants'&&/^(plan_name|plan_expires_at|commission)$/.test(k));const el=fieldFor(k,row[k],locked);ins[k]=el;body.append(h('label',null,k+(locked&&!ro?(name==='merchants'&&/^(plan_name|plan_expires_at|commission)$/.test(k)?'  (locked — Set plan use karo)':'  (locked)'):'')),el)});
  if(extra)body.prepend(extra);
  drawer(name+' · '+String(row[pk]).slice(0,18),body,close=>{const b=[];
   if(!ro){b.push(h('button',{class:'btn danger',onclick:async()=>{if(await delRow(name,row[pk],pk)){close();after&&after()}}},'Delete'));
@@ -331,24 +333,42 @@ VIEWS.merchants=box=>tableView(box,'merchants',{cols:['email','name','business_n
   h('button',{class:'btn sm',onclick:async()=>{const r=await api(`/admin/merchants/${m.id}/toggle`,{method:'PATCH'});r.ok?(toast(m.is_active===false?'Unblocked':'Blocked','ok'),l()):toast(r.message,'error')}},m.is_active===false?'Unblock':'Block'),
   h('button',{class:'btn sm',onclick:()=>merchantDetail(m,l)},'Open'))});
 async function merchantDetail(m,after){
- const f=t=>api('/admin/data/'+t,{query:{limit:20,filter:'merchant_id:eq:'+m.id,order:'created_at'}});
- const [w,pl,tx,ca,lk]=await Promise.all([f('wallets'),f('merchant_plans'),f('transactions'),f('cashier_accounts'),f('payment_links')]);
- const wal=(w.data||[])[0],plan=(pl.data||[])[0];
- const sec=(t,d,cols)=>h('div',{style:'margin-top:16px'},h('h3',null,t+' ('+(d.total??(d.data||[]).length)+')'),(d.data||[]).length?h('div',{class:'wrap',style:'margin-top:6px;max-height:200px'},h('table',null,h('tbody',null,d.data.map(r=>h('tr',null,cols.map(c=>h('td',null,cell(c,r[c])))))))):h('div',{class:'mu'},'Kuch nahi'));
- const head=h('div',null,h('div',{class:'row',style:'margin:12px 0'},h('span',{class:'badge '+(m.is_active===false?'b-er':'b-ok')},m.is_active===false?'Blocked':'Active'),h('span',{class:'mu'},m.email)),
-  h('div',{class:'grid',style:'grid-template-columns:1fr 1fr'},h('div',{class:'card'},h('div',{class:'mu'},'Wallet balance'),h('b',{style:'font-size:20px'},inr(wal&&wal.balance))),h('div',{class:'card'},h('div',{class:'mu'},'Plan'),h('b',{style:'font-size:20px'},plan?plan.plan_name:'FREE'),plan&&plan.expires_at?h('div',{class:'mu',style:'font-size:12px'},(new Date(plan.expires_at)<Date.now()?'EXPIRED ':'till ')+fdt(plan.expires_at)+(new Date(plan.expires_at)<Date.now()?' → user ko FREE dikhega':'')):null)),
+ const ov=await api(`/admin/data/merchants/${m.id}/overview`);
+ if(!ov.ok){toast(ov.message,'error');return}
+ const o=ov.data,S=o.sections,M2=o.merchant;m=Object.assign(m,M2);
+ const sec=(t,key,cols,tbl)=>{const d=S[key]||{rows:[]};return h('div',{style:'margin-top:16px'},h('div',{class:'row'},h('h3',null,t+' ('+d.rows.length+(d.rows.length>=15?'+':'')+')'),h('div',{class:'sp'}),tbl?h('a',{class:'btn sm ghost',href:'#/table/'+tbl},'Poori table'):null),
+  d.error?h('div',{class:'mu'},'⚠ '+d.error):d.rows.length?h('div',{class:'wrap',style:'margin-top:6px;max-height:200px'},h('table',null,h('tbody',null,d.rows.map(r=>h('tr',null,cols.map(c=>h('td',null,cell(c,r[c])))))))):h('div',{class:'mu'},'Kuch nahi'))};
+ const pr=o.plan_row,exp=o.plan_expired;
+ const head=h('div',null,h('div',{class:'row',style:'margin:12px 0'},h('span',{class:'badge '+(m.is_active===false?'b-er':'b-ok')},m.is_active===false?'Blocked':'Active'),h('span',{class:'mu'},m.email),h('span',{class:'badge b-mu'},'Storage '+(o.storage_enabled===false?'OFF':'ON'))),
+  h('div',{class:'grid',style:'grid-template-columns:1fr 1fr'},
+   h('div',{class:'card'},h('div',{class:'mu'},'Hamro Credits'),h('b',{style:'font-size:20px'},o.credits==null?'—':num(o.credits)),h('div',{class:'mu',style:'font-size:12px'},'Bonus: '+(o.bonus==null?'—':num(o.bonus)))),
+   h('div',{class:'card'},h('div',{class:'mu'},'Plan (jo user ko dikhta hai)'),h('b',{style:'font-size:20px'},o.effective_plan),h('div',{class:'mu',style:'font-size:12px'},'Commission '+(o.effective_commission==null?'—':o.effective_commission+'%')))),
+  o.plan_mismatch?h('div',{class:'card',style:'margin-top:10px;background:var(--wns)'},'⚠ Merchant row me plan "'+m.plan_name+'" likha hai par asli plan '+o.effective_plan+' hai'+(exp?' (expiry nikal chuki)':pr&&pr.expires_at?'':' (expiry set nahi)')+'. "Set plan" se theek karo.'):null,
+  pr?h('div',{class:'mu',style:'font-size:12px;margin-top:8px'},'merchant_plans: '+pr.plan_name+(pr.expires_at?' · '+(exp?'EXPIRED ':'till ')+fdt(pr.expires_at):' · expiry nahi')):h('div',{class:'mu',style:'font-size:12px;margin-top:8px'},'merchant_plans me koi row nahi (FREE)'),
   h('div',{class:'row',style:'margin-top:12px'},
-   wal?h('button',{class:'btn sm',onclick:()=>openRow('wallets',wal,()=>merchantDetail(m,after))},'Wallet edit'):null,
    h('button',{class:'btn sm pri',onclick:()=>setPlan(m,()=>merchantDetail(m,after))},'Set plan'),
-   h('button',{class:'btn sm',onclick:()=>formModal('Storage feature',[{k:'e',label:'Storage (OFF = sirf last 50 records)',type:'select',options:['OFF','ON'],val:m.storage_enabled===true?'ON':'OFF'}],async v=>{const r=await api(`/admin/data/merchants/${m.id}/storage`,{method:'POST',body:{enabled:v.e==='ON'}});if(!r.ok)return r.message;toast(r.message,'ok');m.storage_enabled=v.e==='ON';return true})},'Storage: '+(m.storage_enabled===true?'ON':'OFF')),
+   h('button',{class:'btn sm',onclick:()=>formModal('Credits add / remove',[{k:'amount',label:'Amount (+ add, - remove)',type:'number',val:10},{k:'reason',label:'Reason (zaroori)',type:'text',val:''}],async v=>{const r=await api(`/admin/data/merchants/${m.id}/credits`,{method:'POST',body:{amount:Number(v.amount),reason:v.reason}});if(!r.ok)return r.message;toast(r.message,'ok');return true},'Apply')},'Credits ±'),
+   h('button',{class:'btn sm',onclick:()=>formModal('Storage feature',[{k:'e',label:'Storage (OFF = sirf last 50 records)',type:'select',options:['OFF','ON'],val:o.storage_enabled===false?'OFF':'ON'}],async v=>{const r=await api(`/admin/data/merchants/${m.id}/storage`,{method:'POST',body:{enabled:v.e==='ON'}});if(!r.ok)return r.message;toast(r.message,'ok');return true})},'Storage'),
    h('button',{class:'btn sm',onclick:()=>formModal('Password reset',[{k:'p',label:'New password (min 8)',type:'password'}],async v=>{const r=await api(`/admin/data/merchants/${m.id}/reset-password`,{method:'POST',body:{new_password:v.p}});if(!r.ok)return r.message;toast('Password reset','ok');return true},'Reset')},'Reset password')),
-  sec('Transactions',tx,['amount','status','utr','created_at']),sec('Cashier accounts',ca,['type','upi_id','is_active']),sec('Payment links',lk,['title','amount','created_at']));
+  sec('Credit history','credit_transactions',['created_at','type','amount','description','reason'],'credit_transactions'),
+  sec('Transactions','transactions',['amount','status','utr','created_at'],'transactions'),sec('Orders','orders',['amount','status','created_at'],'orders'),
+  sec('Checkout sessions','checkout_sessions',['pay_amount','status','created_at'],'checkout_sessions'),sec('Payment links','payment_links',['title','amount','created_at'],'payment_links'),
+  sec('Cashier accounts','cashier_accounts',['type','upi_id','is_active'],'cashier_accounts'),sec('Stores','stores',['name','slug','created_at'],'stores'),sec('Store orders','store_orders',['total','status','created_at'],'store_orders'),
+  sec('Webhooks','merchant_webhooks',['url','is_active'],'merchant_webhooks'),sec('Plan purchases','billing_orders',['kind','plan_name','pay_amount','status','created_at'],'billing_orders'),sec('Promo used','promo_usage',['code','created_at'],'promo_usage'));
  drawer(m.name||m.business_name||m.email,h('div',null,head),close=>[
-  h('button',{class:'btn danger',onclick:async()=>{if(!await confirmDlg('Merchant delete','Merchant aur uska related data delete ho sakta hai. Undo nahi hoga.',{danger:true,ok:'Delete',match:'DELETE'}))return;let r=await api('/admin/data/merchants/'+m.id,{method:'DELETE',query:{confirm:'yes'}});if(!r.ok&&r.status===409){if(!await confirmDlg('Merchant ka saara data hatao?',r.message,{danger:true,ok:'Delete all',match:'FORCE'}))return;r=await api('/admin/data/merchants/'+m.id,{method:'DELETE',query:{confirm:'yes',force:'yes'}})}if(!r.ok)return toast(r.message,'error');toast('Deleted','ok');close();after&&after()}},'Delete'),h('div',{class:'sp'}),
+  h('button',{class:'btn danger',onclick:async()=>{if(!await confirmDlg('Merchant delete','Merchant aur uska related data delete ho sakta hai. Undo nahi hoga.',{danger:true,ok:'Delete',match:'DELETE'}))return;let r=await api('/admin/data/merchants/'+m.id,{method:'DELETE',query:{confirm:'yes'}});if(!r.ok&&r.status===409){if(!await confirmDlg('Merchant ka saara data hatao?',r.message,{danger:true,ok:'Delete all',match:'FORCE'}))return;r=await api('/admin/data/merchants/'+m.id,{method:'DELETE',query:{confirm:'yes',force:'yes'}})}if(!r.ok)return toast(r.message,'error');toast('Deleted','ok');close();after&&after()}},'Delete'),
   h('button',{class:'btn',onclick:()=>{close();openRow('merchants',m,after)}},'Edit all fields'),
-  h('button',{class:'btn '+(m.is_active===false?'ok':'danger'),onclick:async()=>{const r=await api(`/admin/merchants/${m.id}/toggle`,{method:'PATCH'});if(!r.ok)return toast(r.message,'error');toast('Updated','ok');close();after&&after()}},m.is_active===false?'Unblock':'Block')]);}
+  h('button',{class:'btn '+(m.is_active===false?'ok':'danger'),onclick:async()=>{const r=await api(`/admin/merchants/${m.id}/toggle`,{method:'PATCH'});if(!r.ok)return toast(r.message,'error');toast('Updated','ok');close();after&&after()}},m.is_active===false?'Unblock':'Block')])}
 function setPlan(m,done){formModal('Set plan · '+(m.name||m.email),[{k:'plan',label:'Plan',type:'select',options:['FREE','BASIC','STARTER','GROWTH','BUSINESS','ADVANCE','ELITE'],val:'BASIC'},{k:'days',label:'Kitne din (paid plan)',type:'number',val:30,hint:'Lifetime ke liye 36500 likho. FREE me din ignore hote hain.'}],
  async v=>{const r=await api(`/admin/data/merchants/${m.id}/plan`,{method:'POST',body:{plan:v.plan,days:Number(v.days)||30}});if(!r.ok)return r.message;toast(r.message,'ok');done&&done();return true},'Set plan')}
+VIEWS.health=async box=>{
+ const r=await api('/admin/health');if(!r.ok)throw new Error(r.message);const d=r.data,sm=d.summary;
+ box.append(h('div',{class:'row',style:'margin-bottom:14px'},h('h1',null,'Health check'),h('div',{class:'sp'}),h('button',{class:'btn',onclick:reload},'↻ Dobara check')),
+  h('div',{class:'grid g4'},h('div',{class:'card stat',style:'--c:#0f9d6e'},h('div',{class:'k'},'Sahi tables'),h('div',{class:'v'},sm.ok)),h('div',{class:'card stat',style:'--c:#e5484d'},h('div',{class:'k'},'DB me nahi'),h('div',{class:'v'},sm.missing_tables)),h('div',{class:'card stat',style:'--c:#e8a100'},h('div',{class:'k'},'Column missing'),h('div',{class:'v'},sm.missing_columns))),
+  h('div',{class:'wrap',style:'margin-top:14px'},h('table',null,h('thead',null,h('tr',null,['Table','Status','Rows','Missing columns'].map(x=>h('th',null,x)))),h('tbody',null,d.tables.map(t=>h('tr',{onclick:()=>{if(t.exists)location.hash='#/table/'+t.table}},h('td',null,t.table),h('td',null,h('span',{class:'badge '+(!t.exists?'b-er':t.missing_cols.length?'':'b-ok')},!t.exists?'Table nahi hai':t.missing_cols.length?'Column kam':'OK')),h('td',null,t.rows==null?'—':num(t.rows)),h('td',null,t.missing_cols.join(', ')||'—')))))));
+ if(d.sql){const ta=h('textarea',{style:'min-height:160px',readonly:true});ta.value=d.sql;box.append(h('div',{class:'card',style:'margin-top:14px'},h('h3',null,'Fix SQL (Supabase → SQL Editor me chalao)'),ta,h('div',{class:'row',style:'margin-top:8px'},h('button',{class:'btn pri',onclick:()=>copy(d.sql)},'Copy SQL'))))}
+ else box.append(h('div',{class:'card',style:'margin-top:14px'},'Koi missing column nahi mila ✅'));
+ const mt=d.tables.filter(t=>!t.exists);if(mt.length)box.append(h('div',{class:'card',style:'margin-top:14px'},h('h3',null,'Ye tables DB me nahi hain'),h('div',{class:'mu',style:'margin-top:6px'},mt.map(t=>t.table).join(', ')+' — jo feature use nahi ho raha (jaise purana withdrawals) uske liye kuch nahi karna. Jo chahiye uski migration/SQL chalao.')))};
 /* ---------- transactions / orders ---------- */
 VIEWS.transactions=box=>tableView(box,'transactions',{title:'Transactions',cols:['created_at','amount','commission','net_amount','status','utr','merchant_id'],tabs:[['All',''],['Success','status:eq:success'],['Pending','status:eq:pending'],['Failed','status:eq:failed']]});
 VIEWS.orders=box=>tableView(box,'orders',{title:'Orders',tabs:[['All',''],['Paid','status:eq:paid'],['Pending','status:eq:pending'],['Expired','status:eq:expired']]});

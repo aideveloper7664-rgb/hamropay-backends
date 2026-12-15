@@ -258,7 +258,7 @@ router.get('/data/tables', dbAdminMiddleware, async (req, res) => {
   const names = Object.keys(TABLES);
   const counts = await Promise.all(names.map(async (t) => {
     const { count, error } = await supabase.from(t).select('*', { count: 'exact', head: true });
-    return { table: t, readonly: !!TABLES[t].readonly, rows: error ? null : count, error: error ? error.message : undefined };
+    return { table: t, readonly: !!TABLES[t].readonly, rows: error ? null : count, missing: !!error && isMissingErr(error) && error.code !== '42703', error: error ? error.message : undefined };
   }));
   return ok(res, counts);
 });
@@ -301,9 +301,12 @@ router.get('/data/:table', dbAdminMiddleware, async (req, res) => {
     };
 
     let { data, error, count } = await run(true);
-    if (error && !req.query.order && /column .* does not exist|42703/i.test(`${error.message} ${error.code}`)) {
-      ({ data, error, count } = await run(false));   // is table me created_at nahi
+    const colMissing = (e) => !!e && (e.code === '42703' || /column .* does not exist|Could not find the '.*' column/i.test(e.message || ''));
+    if (colMissing(error)) ({ data, error, count } = await run(false));   // sort column (created_at) missing in this DB
+    if (error && isMissingErr(error) && !colMissing(error)) {
+      return ok(res, [], { total: 0, limit, offset, missing_table: true, warning: `Table "${t.name}" is not in your database. Health Check page → SQL se bana sakte ho.` });
     }
+    if (colMissing(error)) return ok(res, [], { total: 0, limit, offset, warning: `Filter/column missing in "${t.name}": ${error.message}` });
     if (error) return fail(res, 400, error.message);
     return ok(res, (data || []).map(maskRow), { total: count, limit, offset });
   } catch (err) {
@@ -562,6 +565,82 @@ router.put('/platform-account', dbAdminMiddleware, async (req, res) => {
     await audit(req, 'platform_account_set', 'platform_account', saved.id, cur, saved);
     return ok(res, maskRow(saved), { message: 'Platform payment account saved' });
   } catch (err) { return fail(res, 500, err.message); }
+});
+
+// ---------- merchant overview (safe: a missing column / table never breaks the drawer) ----------
+async function safeRows(table, col, val, limit = 20) {
+  let q = supabase.from(table).select('*').eq(col, val).limit(limit);
+  let { data, error } = await q.order('created_at', { ascending: false });
+  if (error && (error.code === '42703' || /does not exist/i.test(error.message || ''))) ({ data, error } = await supabase.from(table).select('*').eq(col, val).limit(limit));
+  if (error) return { rows: [], error: isMissingErr(error) ? 'table/column missing' : error.message };
+  return { rows: (data || []).map(maskRow), error: null };
+}
+router.get('/data/merchants/:id/overview', dbAdminMiddleware, async (req, res) => {
+  try {
+    const P = require('../services/plans.service');
+    const B = require('../services/backup.service');
+    const id = req.params.id;
+    const { data: m, error } = await supabase.from('merchants').select('*').eq('id', id).maybeSingle();
+    if (error) return fail(res, 400, error.message);
+    if (!m) return fail(res, 404, 'Merchant not found');
+    const names = ['hamro_credits', 'hamro_bonus', 'credit_transactions', 'merchant_plans', 'transactions', 'orders', 'checkout_sessions', 'payment_links', 'cashier_accounts', 'stores', 'store_orders', 'merchant_webhooks', 'billing_orders', 'promo_usage'];
+    const res2 = await Promise.all(names.map((n) => safeRows(n, 'merchant_id', id, n === 'credit_transactions' ? 30 : 15)));
+    const out = {}; names.forEach((n, i) => { out[n] = res2[i]; });
+    const eff = await P.getMerchantPlan(id).catch(() => null);
+    let storage = null; try { storage = await B.storageEnabled(id, { fresh: true }); } catch (e) { /* ignore */ }
+    const mp = out.merchant_plans.rows[0] || null;
+    return ok(res, {
+      merchant: maskRow(m), effective_plan: eff ? eff.plan.name : 'FREE', effective_commission: eff ? eff.plan.commission : null,
+      plan_row: mp, plan_expired: !!(mp && mp.expires_at && new Date(mp.expires_at).getTime() <= Date.now()),
+      plan_mismatch: !!(m.plan_name && eff && String(m.plan_name).toUpperCase() !== eff.plan.name),
+      credits: (out.hamro_credits.rows[0] || {}).balance ?? null, bonus: (out.hamro_bonus.rows[0] || {}).balance ?? null, storage_enabled: storage, sections: out
+    });
+  } catch (e) { return fail(res, 500, e.message); }
+});
+
+// Add / remove Hamro Credits (reason required, logged)
+router.post('/data/merchants/:id/credits', dbAdminMiddleware, async (req, res) => {
+  try {
+    const amount = Number((req.body || {}).amount);
+    const reason = String((req.body || {}).reason || '').trim();
+    if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 1e6) return fail(res, 400, 'amount must be a non-zero number');
+    if (reason.length < 3) return fail(res, 400, 'reason required');
+    const { data: row, error } = await supabase.from('hamro_credits').select('*').eq('merchant_id', req.params.id).maybeSingle();
+    if (error) return fail(res, 400, error.message);
+    const cur = Number(row && row.balance) || 0;
+    const next = Math.round((cur + amount) * 100) / 100;
+    if (next < 0) return fail(res, 400, `Balance ${cur} se zyada nahi ghata sakte`);
+    const q = row ? supabase.from('hamro_credits').update({ balance: next }).eq('merchant_id', req.params.id)
+      : supabase.from('hamro_credits').insert([{ merchant_id: req.params.id, balance: next, total_spent: 0 }]);
+    const w = await q; if (w.error) return fail(res, 400, w.error.message);
+    await audit(req, 'credits_adjust', 'hamro_credits', req.params.id, { balance: cur }, { balance: next, amount, reason });
+    return ok(res, { balance: next }, { message: `Credits ${cur} → ${next}` });
+  } catch (e) { return fail(res, 500, e.message); }
+});
+
+// ---------- Health check: which tables / columns exist, with ready SQL ----------
+const NEED_COLS = { merchants: ['id', 'created_at', 'storage_enabled', 'plan_name'], merchant_plans: ['merchant_id', 'plan_name', 'expires_at', 'created_at'], hamro_credits: ['merchant_id', 'balance'],
+  transactions: ['id', 'merchant_id', 'created_at'], orders: ['id', 'merchant_id', 'created_at'], payment_links: ['id', 'merchant_id', 'created_at'], checkout_sessions: ['id', 'merchant_id', 'created_at'],
+  billing_orders: ['id', 'merchant_id', 'created_at'], credit_transactions: ['id', 'merchant_id', 'created_at'], cashier_accounts: ['id', 'merchant_id', 'created_at'],
+  stores: ['id', 'merchant_id', 'created_at'], store_orders: ['id', 'merchant_id', 'created_at'], store_products: ['id', 'created_at'], merchant_webhooks: ['merchant_id'], promo_codes: ['code'] };
+const COL_SQL = { created_at: 'timestamptz not null default now()', storage_enabled: 'boolean not null default false', plan_name: "text default 'FREE'", expires_at: 'timestamptz', balance: 'numeric not null default 0' };
+router.get('/health', dbAdminMiddleware, async (req, res) => {
+  const out = []; const sql = [];
+  for (const t of Object.keys(TABLES)) {
+    const c = await supabase.from(t).select('*', { count: 'exact', head: true });
+    const row = { table: t, exists: !c.error, rows: c.error ? null : c.count, missing_cols: [], error: c.error ? c.error.message : null };
+    if (!c.error) {
+      for (const col of (NEED_COLS[t] || [])) {
+        const r = await supabase.from(t).select(col).limit(1);
+        if (r.error && (r.error.code === '42703' || /does not exist|Could not find/i.test(r.error.message || ''))) {
+          row.missing_cols.push(col);
+          if (COL_SQL[col]) sql.push(`alter table ${t} add column if not exists ${col} ${COL_SQL[col]};`);
+        }
+      }
+    }
+    out.push(row);
+  }
+  return ok(res, { tables: out, sql: sql.join('\n'), summary: { ok: out.filter((r) => r.exists && !r.missing_cols.length).length, missing_tables: out.filter((r) => !r.exists).length, missing_columns: out.filter((r) => r.missing_cols.length).length } });
 });
 
 // ---------- Analytics (dashboard) ----------

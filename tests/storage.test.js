@@ -83,3 +83,27 @@ test('admin: set plan works for the app, bulk delete, clear table, analytics', a
   assert.equal(r.j.data.daily.length, 30);
   assert.ok(r.j.data.plans.find((p) => p.plan === 'ELITE').users === 1);
 });
+
+test('admin: merchant overview is safe, credits adjust, health check, missing column tolerated', async () => {
+  const { call, fake } = ctx;
+  const t = fake.tables;
+  t.hamro_credits = [{ merchant_id: 'm1', balance: 20, total_spent: 0 }];
+  t.merchants[0].plan_name = 'ELITE';
+  t.merchant_plans = [{ merchant_id: 'm1', plan_name: 'BASIC', expires_at: null }];
+  let r = await call('GET', '/admin/data/merchants/m1/overview', null, A);
+  assert.equal(r.s, 200);
+  assert.equal(r.j.data.effective_plan, 'FREE');
+  assert.equal(r.j.data.plan_mismatch, true);
+  assert.equal(r.j.data.credits, 20);
+  assert.ok(r.j.data.sections.transactions);
+  r = await call('POST', '/admin/data/merchants/m1/credits', { amount: -5, reason: 'test' }, A);
+  assert.equal(r.s, 200); assert.equal(t.hamro_credits[0].balance, 15);
+  r = await call('POST', '/admin/data/merchants/m1/credits', { amount: -500, reason: 'test' }, A);
+  assert.equal(r.s, 400);
+  r = await call('POST', '/admin/data/merchants/m1/credits', { amount: 5 }, A);
+  assert.equal(r.s, 400);
+  r = await call('GET', '/admin/health', null, A);
+  assert.equal(r.s, 200); assert.ok(Array.isArray(r.j.data.tables)); assert.ok(r.j.data.summary);
+  r = await call('GET', '/admin/data/transactions?order=created_at&filter=merchant_id:eq:m1', null, A);
+  assert.equal(r.s, 200);
+});
