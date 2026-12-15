@@ -497,7 +497,6 @@ router.post('/data/merchants/:id/plan', dbAdminMiddleware, async (req, res) => {
     if (before) ({ error } = await supabase.from('merchant_plans').update(fields).eq('merchant_id', m.id));
     else ({ error } = await supabase.from('merchant_plans').insert([{ merchant_id: m.id, ...fields }]));
     if (error) return fail(res, 400, error.message);
-    await supabase.from('merchants').update({ plan_name: name, plan_expires_at: expires }).eq('id', m.id);
     const now = await P.getMerchantPlan(m.id);
     await audit(req, 'merchant_set_plan', 'merchant_plans', m.id, before, { plan: name, expires_at: expires, effective: now.plan.name });
     return ok(res, { plan: now.plan.name, expires_at: expires }, { message: `Plan set: ${now.plan.name}${expires ? ' till ' + expires.slice(0, 10) : ''}` });
@@ -592,7 +591,6 @@ router.get('/data/merchants/:id/overview', dbAdminMiddleware, async (req, res) =
     return ok(res, {
       merchant: maskRow(m), effective_plan: eff ? eff.plan.name : 'FREE', effective_commission: eff ? eff.plan.commission : null,
       plan_row: mp, plan_expired: !!(mp && mp.expires_at && new Date(mp.expires_at).getTime() <= Date.now()),
-      plan_mismatch: !!(m.plan_name && eff && String(m.plan_name).toUpperCase() !== eff.plan.name),
       credits: (out.hamro_credits.rows[0] || {}).balance ?? null, bonus: (out.hamro_bonus.rows[0] || {}).balance ?? null, storage_enabled: storage, sections: out
     });
   } catch (e) { return fail(res, 500, e.message); }
@@ -619,7 +617,7 @@ router.post('/data/merchants/:id/credits', dbAdminMiddleware, async (req, res) =
 });
 
 // ---------- Health check: which tables / columns exist, with ready SQL ----------
-const NEED_COLS = { merchants: ['id', 'created_at', 'storage_enabled', 'plan_name'], merchant_plans: ['merchant_id', 'plan_name', 'expires_at', 'created_at'], hamro_credits: ['merchant_id', 'balance'],
+const NEED_COLS = { merchants: ['id', 'created_at', 'storage_enabled'], merchant_plans: ['merchant_id', 'plan_name', 'expires_at', 'created_at'], hamro_credits: ['merchant_id', 'balance'],
   transactions: ['id', 'merchant_id', 'created_at'], orders: ['id', 'merchant_id', 'created_at'], payment_links: ['id', 'merchant_id', 'created_at'], checkout_sessions: ['id', 'merchant_id', 'created_at'],
   billing_orders: ['id', 'merchant_id', 'created_at'], credit_transactions: ['id', 'merchant_id', 'created_at'], cashier_accounts: ['id', 'merchant_id', 'created_at'],
   stores: ['id', 'merchant_id', 'created_at'], store_orders: ['id', 'merchant_id', 'created_at'], store_products: ['id', 'created_at'], merchant_webhooks: ['merchant_id'], promo_codes: ['code'] };

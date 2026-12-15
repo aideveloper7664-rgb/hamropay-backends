@@ -9,7 +9,7 @@ router.get('/merchants', adminMiddleware, async (req, res) => {
   try {
     const { data, error } = await supabase
       .from('merchants')
-      .select('id, name, email, api_key, commission, is_active, created_at')
+      .select('id, name, email, api_key, is_active, created_at')
       .order('created_at', { ascending: false });
 
     if (error) throw error;

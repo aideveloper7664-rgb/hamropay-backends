@@ -60,6 +60,7 @@ test('admin: set plan works for the app, bulk delete, clear table, analytics', a
   let r = await call('POST', '/admin/data/merchants/m1/plan', { plan: 'ELITE', days: 30 }, A);
   assert.equal(r.s, 200);
   assert.equal((await P.getMerchantPlan('m1')).plan.name, 'ELITE');
+  assert.equal(t.merchants[0].plan_name, undefined);   // no copy is written to the merchants row anymore
   r = await call('POST', '/admin/data/merchants/m1/plan', { plan: 'ULTRA' }, A);
   assert.equal(r.s, 400);
 
@@ -93,7 +94,6 @@ test('admin: merchant overview is safe, credits adjust, health check, missing co
   let r = await call('GET', '/admin/data/merchants/m1/overview', null, A);
   assert.equal(r.s, 200);
   assert.equal(r.j.data.effective_plan, 'FREE');
-  assert.equal(r.j.data.plan_mismatch, true);
   assert.equal(r.j.data.credits, 20);
   assert.ok(r.j.data.sections.transactions);
   r = await call('POST', '/admin/data/merchants/m1/credits', { amount: -5, reason: 'test' }, A);

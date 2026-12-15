@@ -378,7 +378,6 @@ async function activatePlan(merchantId, target, months = 1) {
   if (row) ({ error } = await supabase.from('merchant_plans').update(fields).eq('merchant_id', merchantId));
   else ({ error } = await supabase.from('merchant_plans').insert([{ merchant_id: merchantId, ...fields }]));
   if (error) throw error;
-  await supabase.from('merchants').update({ plan_name: target.name, plan_expires_at: newExpiry }).eq('id', merchantId);
   return { expires_at: newExpiry };
 }
 
