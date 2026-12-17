@@ -59,6 +59,13 @@ async function devAuth(req, res, next) {
     if (!plan.api_orders) {
       return res.status(403).json({ success: false, code: 'PLAN_API_DISABLED', message: `API access is not included in the ${plan.name} plan. Upgrade to BASIC or higher.` });
     }
+    const dev = await P.getDevSettings(merchant.id);
+    if (dev.allowed_ips.length) {
+      const ip = String(req.ip || '').replace(/^::ffff:/, '');
+      if (!dev.allowed_ips.includes(ip)) {
+        return res.status(403).json({ success: false, code: 'IP_NOT_ALLOWED', message: `Request from ${ip} is not in your IP whitelist.` });
+      }
+    }
     req.merchant = merchant;
     req.plan = plan;
     next();
@@ -146,6 +153,13 @@ router.post('/create-order', devAuth, limitCreateOrder, async (req, res) => {
     }
     const { amount, title, customerMobile, redirectUrl, embedded } = v.value;
     const m = req.merchant;
+    let switchId = (req.query && req.query.switch) || (req.body && req.body.switch) || null;
+    if (switchId) {
+      const { rows } = await P.listWebhookUrls(m);
+      const w = rows.find((r) => String(r.id) === String(switchId));
+      if (!w) return res.status(400).json({ success: false, message: 'Invalid switch webhook id' });
+      switchId = w.id;
+    }
     const isTest = m.mode === 'test';
 
     if (!isTest) {
@@ -186,7 +200,8 @@ router.post('/create-order', devAuth, limitCreateOrder, async (req, res) => {
       redirect_url: redirectUrl || null,
       customer_mobile: customerMobile || null,
       is_test: isTest,
-      embedded: !!embedded
+      embedded: !!embedded,
+      ...(switchId ? { webhook_id: switchId } : {})
     });
 
     let created = null;
@@ -354,6 +369,15 @@ router.post('/public-verify/:orderId', limitPublicVerify, async (req, res) => {
   }
 });
 
+// payment.failed / cancelled event (merchant ne trigger ON kiya ho tabhi jaata hai)
+async function emitFailed(s, reason) {
+  try {
+    const { data: m } = await supabase.from('merchants').select('*').eq('id', s.merchant_id).maybeSingle();
+    if (!m) return;
+    P.sendWebhooks(m, { event: 'payment.failed', order_id: s.session_id, link_id: null, utr: null, amount: Number(s.pay_amount || s.base_amount), reason, test: !!s.is_test });
+  } catch { /* ignore */ }
+}
+
 // Customer "Cancel payment"
 router.post('/public-cancel/:orderId', limitPublicCancel, async (req, res) => {
   try {
@@ -366,6 +390,7 @@ router.post('/public-cancel/:orderId', limitPublicCancel, async (req, res) => {
       .select()
       .maybeSingle();
     if (error) throw error;
+    if (data) emitFailed(data, 'cancelled');
     return res.json({ success: true, data: { cancelled: !!data } });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -398,6 +423,7 @@ router.post('/test-action/:orderId', limitTestAction, async (req, res) => {
       .select()
       .maybeSingle();
     if (!updated) return res.status(400).json({ success: false, message: 'This order is already completed' });
+    if (action !== 'success') emitFailed(updated, action);
 
     if (action === 'success') {
       const { data: merchant } = await supabase.from('merchants').select('id, webhook_url').eq('id', s.merchant_id).maybeSingle();
@@ -536,10 +562,13 @@ router.post('/mode', authMiddleware, portalGuard, async (req, res) => {
 router.get('/webhooks', authMiddleware, async (req, res) => {
   try {
     const { plan } = await P.getMerchantPlan(req.merchant.id);
-    const { urls } = await P.listWebhookUrls(req.merchant);
+    const { urls, rows } = await P.listWebhookUrls(req.merchant);
+    const st = await P.getDevSettings(req.merchant.id);
+    const events = ['payment.success', 'payment.failed', 'payment.test'];
     return res.json({
       success: true,
-      data: urls.map((url) => ({ url, events: ['payment.success', 'payment.test'] })),
+      data: urls.map((url) => { const r = rows.find((x) => x.url === url); return { id: r ? r.id : null, label: r ? r.label || null : null, url, events }; }),
+      triggers: { success: st.webhook_success, failed: st.webhook_failed },
       limit: plan.webhooks,
       enabled: plan.api_orders
     });
@@ -552,6 +581,7 @@ router.get('/webhooks', authMiddleware, async (req, res) => {
 router.post('/webhooks', authMiddleware, async (req, res) => {
   try {
     const { url } = req.body || {};
+    const label = req.body && req.body.label ? String(req.body.label).slice(0, 40) : null;
 
     if (!url) {
       return res.status(400).json({ success: false, message: 'Webhook URL required' });
@@ -578,7 +608,7 @@ router.post('/webhooks', authMiddleware, async (req, res) => {
       return res.status(403).json({ success: false, code: 'PLAN_WEBHOOK_LIMIT', message: `${plan.name} plan allows ${plan.webhooks} webhook${plan.webhooks > 1 ? 's' : ''}. Upgrade your plan or remove one.` });
     }
 
-    const { error } = await supabase.from('merchant_webhooks').insert([{ merchant_id: req.merchant.id, url: String(url) }]);
+    const { error } = await supabase.from('merchant_webhooks').insert([{ merchant_id: req.merchant.id, url: String(url), ...(label ? { label } : {}) }]);
     if (error) throw error;
 
     return res.json({ success: true, message: 'Webhook added', total: urls.length + 1, limit: plan.webhooks });
@@ -648,6 +678,36 @@ router.delete('/webhooks', authMiddleware, async (req, res) => {
       await supabase.from('merchants').update({ webhook_url: null }).eq('id', req.merchant.id);
     }
     return res.json({ success: true, message: 'Webhook removed' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ---- Webhook triggers (payment.success default ON, payment.failed default OFF) ----
+router.get('/settings', authMiddleware, async (req, res) => {
+  const st = await P.getDevSettings(req.merchant.id);
+  const ips = (process.env.GATEWAY_IPS || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return res.json({ success: true, data: { webhook_success: st.webhook_success, webhook_failed: st.webhook_failed, allowed_ips: st.allowed_ips, gateway_ips: ips, your_ip: String(req.ip || '').replace(/^::ffff:/, '') } });
+});
+
+router.put('/settings', authMiddleware, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const patch = { merchant_id: req.merchant.id };
+    if (typeof b.webhook_success === 'boolean') patch.webhook_success = b.webhook_success;
+    if (typeof b.webhook_failed === 'boolean') patch.webhook_failed = b.webhook_failed;
+    if (b.allowed_ips !== undefined) {
+      const net = require('net');
+      const list = Array.isArray(b.allowed_ips) ? b.allowed_ips.map((x) => String(x).trim()).filter(Boolean) : null;
+      if (!list || list.length > 10 || list.some((x) => !net.isIP(x))) {
+        return res.status(400).json({ success: false, message: 'allowed_ips must be up to 10 valid IPv4/IPv6 addresses' });
+      }
+      patch.allowed_ips = [...new Set(list)];
+    }
+    const { error } = await supabase.from('developer_settings').upsert([patch], { onConflict: 'merchant_id' });
+    if (error) return res.status(500).json({ success: false, message: 'Settings table missing. Run migration 014.' });
+    const st = await P.getDevSettings(req.merchant.id);
+    return res.json({ success: true, data: st });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

@@ -39,6 +39,7 @@ const TABLES = {
   platform_settings: {},
   merchant_plans: {},
   merchant_webhooks: {},
+  developer_settings: {},
   billing_orders: {},
   stores: {},
   store_products: {},
@@ -377,7 +378,7 @@ router.patch('/data/:table/:id', dbAdminMiddleware, async (req, res) => {
 // ---------- delete helpers ----------
 const isMissingErr = (e) => !!e && (e.code === '42P01' || e.code === 'PGRST205' || e.code === '42703' || /does not exist|schema cache|Could not find/i.test(String(e.message || '')));
 // Everything that belongs to a merchant (children first). Used by "delete with all related data".
-const MERCHANT_CHILDREN = ['webhook_deliveries', 'merchant_webhooks', 'transactions', 'orders', 'store_orders', 'store_products', 'stores', 'checkout_sessions', 'payment_links',
+const MERCHANT_CHILDREN = ['developer_settings', 'webhook_deliveries', 'merchant_webhooks', 'transactions', 'orders', 'store_orders', 'store_products', 'stores', 'checkout_sessions', 'payment_links',
   'cashier_accounts', 'credit_transactions', 'hamro_credits', 'hamro_bonus', 'wallets', 'withdrawals', 'billing_orders', 'promo_usage', 'referrals', 'merchant_plans',
   'daily_summaries', 'used_utrs', 'backup_notices', 'backup_snapshots', 'email_otps'];
 // Rows in other tables that point at this row: cleared (set null / deleted) when the admin chooses "force".

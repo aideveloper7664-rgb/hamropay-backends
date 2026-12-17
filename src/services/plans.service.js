@@ -276,7 +276,7 @@ async function releaseLink(merchantId, token) {
 async function listWebhookUrls(merchant) {
   const urls = [];
   if (merchant.webhook_url) urls.push(merchant.webhook_url);
-  const { data } = await supabase.from('merchant_webhooks').select('id, url, created_at').eq('merchant_id', merchant.id);
+  const { data } = await supabase.from('merchant_webhooks').select('*').eq('merchant_id', merchant.id);
   (data || []).forEach((w) => { if (!urls.includes(w.url)) urls.push(w.url); });
   return { urls, rows: data || [] };
 }
@@ -331,12 +331,43 @@ async function deliverWebhook(merchant, url, payload, { attempt = 1, retry = fal
 }
 
 // Payment event sab allowed webhooks par bhejo (plan limit se zyada kabhi nahi). Fire-and-forget.
+async function getDevSettings(merchantId) {
+  const d = { webhook_success: true, webhook_failed: false, allowed_ips: [] };
+  try {
+    const { data } = await supabase.from('developer_settings').select('*').eq('merchant_id', merchantId).maybeSingle();
+    if (data) {
+      if (data.webhook_success === false) d.webhook_success = false;
+      if (data.webhook_failed === true) d.webhook_failed = true;
+      if (Array.isArray(data.allowed_ips)) d.allowed_ips = data.allowed_ips;
+    }
+  } catch { /* table missing -> defaults */ }
+  return d;
+}
+
+// Payment event allowed webhooks par bhejo (plan limit se zyada kabhi nahi). Fire-and-forget.
+// Trigger toggles: payment.success (default ON) / payment.failed (default OFF); payment.test hamesha.
+// Order ne "?switch=ID" se ek saved webhook chuna ho to sirf wahi use hota hai.
 async function sendWebhooks(merchant, payload) {
   try {
     const { plan } = await getMerchantPlan(merchant.id);
     if (!plan.api_orders) return 0;               // FREE: webhooks band
-    let { urls } = await listWebhookUrls(merchant);
+    const ev = payload && payload.event;
+    if (ev === 'payment.success' || ev === 'payment.failed') {
+      const st = await getDevSettings(merchant.id);
+      if (ev === 'payment.success' && !st.webhook_success) return 0;
+      if (ev === 'payment.failed' && !st.webhook_failed) return 0;
+    }
+    let { urls, rows } = await listWebhookUrls(merchant);
     if (plan.webhooks !== null) urls = urls.slice(0, plan.webhooks);
+    if (payload && payload.order_id) {
+      try {
+        const { data: sess } = await supabase.from('checkout_sessions').select('webhook_id').eq('session_id', String(payload.order_id)).maybeSingle();
+        if (sess && sess.webhook_id) {
+          const w = rows.find((r) => String(r.id) === String(sess.webhook_id));
+          if (w && urls.includes(w.url)) urls = [w.url];
+        }
+      } catch { /* column missing -> normal routing */ }
+    }
     const body = JSON.stringify(payload);
     // X-HamroPay-Signature = hex( HMAC-SHA256( merchant api key, raw request body ) )
     urls.forEach((u) => { deliverWebhook(merchant, u, body, { attempt: 1, retry: true }).catch(() => {}); });
@@ -398,5 +429,5 @@ module.exports = {
   PLANS, DEFAULT_PLANS, ORDER, DURATION_DAYS, DURATIONS, priceFor, sanitizeOverride, refreshPlans, startPlanRefresh, DAY, PlanError, lookup, getMerchantPlan,
   assertAmount, assertApi, assertFeature, assertAccountType, assertAccountCount, accountLimit,
   linkExpiryDate, commissionPercent, reserveLink, releaseLink,
-  listWebhookUrls, sendWebhooks, deliverWebhook, effectiveBrandingMerchant, publicPlan, fail, checkCanBuy, activatePlan
+  listWebhookUrls, getDevSettings, sendWebhooks, deliverWebhook, effectiveBrandingMerchant, publicPlan, fail, checkCanBuy, activatePlan
 };
