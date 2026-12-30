@@ -530,6 +530,23 @@ router.post('/data/merchants/:id/reset-password', dbAdminMiddleware, async (req,
   }
 });
 
+// ---------- Login as merchant (impersonation) ----------
+// 1 ghante ka token; audit log me likhta hai. Frontend ka /impersonate.html isko localStorage me daal deta hai.
+router.post('/data/merchants/:id/impersonate', dbAdminMiddleware, async (req, res) => {
+  try {
+    const { data: m } = await supabase.from('merchants').select('*').eq('id', req.params.id).maybeSingle();
+    if (!m) return fail(res, 404, 'Merchant not found');
+    if (m.is_active === false) return fail(res, 400, 'Merchant blocked hai - pehle unblock karo');
+    const token = jwt.sign({ id: m.id, email: m.email, role: 'merchant', imp: req.admin.aid }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    await audit(req, 'merchant_impersonate', 'merchants', m.id, null, { email: m.email });
+    const fe = String(process.env.FRONTEND_URL || 'https://hamro-pay-kilj.vercel.app').trim().replace(/\/+$/, '');
+    return ok(res, {
+      token, frontend_url: fe,
+      merchant: { id: m.id, name: m.name, email: m.email, api_key: m.api_key, referral_code: m.referral_code, developer_api_key_generated: !!m.developer_api_key }
+    }, { message: 'Impersonation token ready (1 hour)' });
+  } catch (err) { return fail(res, 500, err.message); }
+});
+
 // ---------- Platform FamPay account (merchants yahin payment karte hain: plan / credits) ----------
 router.get('/platform-account', dbAdminMiddleware, async (req, res) => {
   try {

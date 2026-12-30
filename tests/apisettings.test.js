@@ -45,3 +45,19 @@ test('webhook triggers + switch routing + IP whitelist', async () => {
     assert.strictEqual(r.s, 400);
   } finally { global.fetch = orig; T.server.close(); }
 });
+
+test('admin login-as-merchant gives 1h merchant token and blocks blocked merchants', async () => {
+  const T = await boot(); seed(T.fake, 'BASIC');
+  const jwt = require('jsonwebtoken');
+  try {
+  const r = await T.call('POST', '/admin/data/merchants/m1/impersonate', {}, T.ADMIN);
+  assert.equal(r.s, 200);
+  const d = jwt.verify(r.j.data.token, 'testsecret');
+  assert.equal(d.id, 'm1'); assert.equal(d.role, 'merchant'); assert.equal(d.imp, 'adm1');
+  assert.ok(d.exp - d.iat <= 3600);
+  T.fake.tables.merchants[0].is_active = false;
+  const b = await T.call('POST', '/admin/data/merchants/m1/impersonate', {}, T.ADMIN);
+  assert.equal(b.s, 400);
+  assert.equal((await T.call('POST', '/admin/data/merchants/nope/impersonate', {}, T.ADMIN)).s, 404);
+  } finally { T.server.close(); }
+});
