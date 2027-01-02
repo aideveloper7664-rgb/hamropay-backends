@@ -5,6 +5,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { v4: uuidv4 } = require('uuid');
 const supabase = require('../config/supabase');
+const { authMiddleware } = require('../middleware/auth');
 require('dotenv').config();
 
 const generateReferralCode = () => {
@@ -406,4 +407,26 @@ router.post('/admin/login', async (req, res) => {
 // shared with other routes that need an email OTP (Data Backup delete confirmation)
 router.issueOtp = issueOtp;
 router.consumeOtp = consumeOtp;
+
+// Logged-in merchant password change (current password zaroori)
+router.post('/change-password', authMiddleware, async (req, res) => {
+  try {
+    const b = req.body || {};
+    if (ipLimited('cp:' + req.merchant.id, 8, HOUR)) return bad(res, 'Too many attempts. Please try again later.', 429, { code: 'RATE_LIMIT' });
+    const current = String(b.current_password || '');
+    const pwErr = checkPassword(b.new_password, b.confirm_password);
+    if (pwErr) return bad(res, pwErr);
+    const { data: m } = await supabase.from('merchants').select('id, password').eq('id', req.merchant.id).single();
+    if (!m) return bad(res, 'Account not found', 404);
+    if (!m.password || !(await bcrypt.compare(current, m.password))) return bad(res, 'Current password is incorrect', 401);
+    if (await bcrypt.compare(String(b.new_password), m.password)) return bad(res, 'New password must be different from the current one');
+    const hash = await bcrypt.hash(String(b.new_password), 10);
+    const { error } = await supabase.from('merchants').update({ password: hash }).eq('id', m.id);
+    if (error) throw error;
+    return res.json({ success: true, message: 'Password updated' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Could not update password' });
+  }
+});
+
 module.exports = router;
